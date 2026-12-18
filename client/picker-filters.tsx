@@ -1,0 +1,436 @@
+import type { PluginHostProps, PluginHostSummary } from "@getpaseo/plugin/client";
+import { Icon, Modal } from "@getpaseo/plugin/client/ui";
+import { memo, useMemo } from "react";
+import { Pressable, Text, View } from "react-native";
+import {
+  DEFAULT_PICKER_PREFS,
+  type GroupBy,
+  type PickerPrefs,
+  type SortBy,
+} from "../shared/settings";
+import type { Translate } from "./i18n";
+import { isHostOffline } from "./status";
+import { samePickerPrefs } from "./store";
+
+type Theme = PluginHostProps["theme"];
+
+export type StatusFilter = "all" | "active" | "attention";
+
+export interface PickerFilterState {
+  hostId: string | null;
+  project: string | null;
+  status: StatusFilter;
+}
+
+export const DEFAULT_FILTER_STATE: PickerFilterState = {
+  hostId: null,
+  project: null,
+  status: "all",
+};
+
+export function countActiveFilters(
+  filters: PickerFilterState,
+  prefs: PickerPrefs,
+  multiHost: boolean,
+): number {
+  let count = 0;
+  if (multiHost && filters.hostId) count++;
+  if (filters.project) count++;
+  if (filters.status !== "all") count++;
+  if (!prefs.showSubagents) count++;
+  return count;
+}
+
+export function normalizeGroupBy(groupBy: GroupBy, multiHost: boolean): GroupBy {
+  if (groupBy === "host" && !multiHost) return "none";
+  if (groupBy === "workspace") return "project";
+  return groupBy;
+}
+
+export function hasCustomDisplay(prefs: PickerPrefs, multiHost: boolean): boolean {
+  const effectiveGroupBy = normalizeGroupBy(prefs.groupBy, multiHost);
+  return !samePickerPrefs({ ...prefs, groupBy: effectiveGroupBy }, DEFAULT_PICKER_PREFS);
+}
+
+const hasModal = typeof Modal === "function";
+
+function Pill({
+  label,
+  active,
+  dotColor,
+  theme,
+  onPress,
+  accessibilityLabel,
+}: {
+  label: string;
+  active: boolean;
+  dotColor?: string;
+  theme: Theme;
+  onPress(): void;
+  accessibilityLabel?: string;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ selected: active }}
+      accessibilityLabel={accessibilityLabel ?? label}
+      onPress={onPress}
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        paddingHorizontal: 11,
+        paddingVertical: 6,
+        borderRadius: 999,
+        borderWidth: 1,
+        borderColor: active ? theme.colors.accent : theme.colors.border,
+        backgroundColor: active ? theme.colors.surface2 : theme.colors.surface0,
+        maxWidth: 220,
+      }}
+    >
+      {dotColor ? (
+        <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: dotColor }} />
+      ) : null}
+      <Text
+        numberOfLines={1}
+        style={{
+          color: active ? theme.colors.foreground : theme.colors.foregroundMuted,
+          fontSize: theme.fontSize?.sm ?? 13,
+          fontWeight: active ? "600" : "400",
+        }}
+      >
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
+function ToggleRow({
+  label,
+  value,
+  theme,
+  onToggle,
+}: {
+  label: string;
+  value: boolean;
+  theme: Theme;
+  onToggle(): void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="switch"
+      accessibilityState={{ checked: value }}
+      accessibilityLabel={label}
+      onPress={onToggle}
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+        paddingVertical: 10,
+        paddingHorizontal: 2,
+        gap: 12,
+      }}
+    >
+      <Text style={{ flex: 1, color: theme.colors.foreground, fontSize: theme.fontSize?.base ?? 14 }}>
+        {label}
+      </Text>
+      <View
+        style={{
+          width: 38,
+          height: 22,
+          borderRadius: 11,
+          padding: 2,
+          justifyContent: "center",
+          backgroundColor: value ? theme.colors.accent : theme.colors.surface2,
+          borderWidth: 1,
+          borderColor: value ? theme.colors.accent : theme.colors.border,
+          alignItems: value ? "flex-end" : "flex-start",
+        }}
+      >
+        <View
+          style={{
+            width: 16,
+            height: 16,
+            borderRadius: 8,
+            backgroundColor: value
+              ? (theme.colors.accentForeground ?? theme.colors.foreground)
+              : theme.colors.foregroundMuted,
+          }}
+        />
+      </View>
+    </Pressable>
+  );
+}
+
+export const PickerFiltersModal = memo(function PickerFiltersModal({
+  open,
+  onOpenChange,
+  theme,
+  t,
+  hosts,
+  multiHost,
+  projects,
+  filters,
+  prefs,
+  onChangeFilters,
+  onChangePrefs,
+  onReset,
+}: {
+  open: boolean;
+  onOpenChange(open: boolean): void;
+  theme: Theme;
+  t: Translate;
+  hosts: readonly PluginHostSummary[];
+  multiHost: boolean;
+  projects: readonly string[];
+  filters: PickerFilterState;
+  prefs: PickerPrefs;
+  onChangeFilters(next: PickerFilterState): void;
+  onChangePrefs(patch: Partial<PickerPrefs>): void;
+  onReset(): void;
+}) {
+  const styles = useMemo(
+    () => ({
+      sectionTitle: {
+        color: theme.colors.foregroundMuted,
+        fontSize: Math.max(11, (theme.fontSize?.sm ?? 12) - 1),
+        fontWeight: "600" as const,
+        letterSpacing: 0.6,
+        textTransform: "uppercase" as const,
+        marginBottom: 8,
+      },
+      fieldLabel: {
+        color: theme.colors.foreground,
+        fontSize: theme.fontSize?.sm ?? 13,
+        fontWeight: "500" as const,
+        marginBottom: 6,
+      },
+      group: {
+        marginBottom: 14,
+      },
+      pills: {
+        flexDirection: "row" as const,
+        flexWrap: "wrap" as const,
+        gap: 6,
+      },
+      divider: {
+        height: 1,
+        backgroundColor: theme.colors.border,
+        marginVertical: 12,
+      },
+      resetBtn: {
+        marginTop: 8,
+        paddingVertical: 9,
+        paddingHorizontal: 14,
+        borderRadius: 8,
+        borderWidth: 1,
+        borderColor: theme.colors.border,
+        backgroundColor: theme.colors.surface1,
+        alignItems: "center" as const,
+        flexDirection: "row" as const,
+        justifyContent: "center" as const,
+        gap: 6,
+      },
+      resetText: {
+        color: theme.colors.foreground,
+        fontSize: theme.fontSize?.sm ?? 13,
+        fontWeight: "500" as const,
+      },
+    }),
+    [theme],
+  );
+
+  if (!hasModal || !open) return null;
+
+  const hasAnythingToReset =
+    countActiveFilters(filters, prefs, multiHost) > 0 || hasCustomDisplay(prefs, multiHost);
+
+  const statusOptions: readonly { value: StatusFilter; label: string }[] = [
+    { value: "all", label: t("filter.statusAll") },
+    { value: "active", label: t("filter.statusActive") },
+    { value: "attention", label: t("filter.statusAttention") },
+  ];
+
+  const groupOptions: readonly { value: GroupBy; label: string }[] = multiHost
+    ? [
+        { value: "none", label: t("filter.groupNone") },
+        { value: "project", label: t("filter.groupProject") },
+        { value: "host", label: t("filter.groupHost") },
+      ]
+    : [
+        { value: "none", label: t("filter.groupNone") },
+        { value: "project", label: t("filter.groupProject") },
+      ];
+
+  const sortOptions: readonly { value: SortBy; label: string }[] = [
+    { value: "recent", label: t("filter.sortRecent") },
+    { value: "title", label: t("filter.sortTitle") },
+  ];
+
+  const effectiveGroupBy = normalizeGroupBy(prefs.groupBy, multiHost);
+
+  return (
+    <Modal
+      open={open}
+      onOpenChange={onOpenChange}
+      title={t("filter.modalTitle")}
+      icon={<Icon name="SlidersHorizontal" size={16} color={theme.colors.foreground} />}
+    >
+      <Modal.Content>
+        <Text style={styles.sectionTitle}>{t("filter.sectionFilters")}</Text>
+
+        {multiHost ? (
+          <View style={styles.group}>
+            <Text style={styles.fieldLabel}>{t("filter.device")}</Text>
+            <View style={styles.pills}>
+              <Pill
+                label={t("common.allHosts")}
+                active={filters.hostId === null}
+                theme={theme}
+                accessibilityLabel={t("picker.filterAllHostsLabel")}
+                onPress={() => onChangeFilters({ ...filters, hostId: null, project: null })}
+              />
+              {hosts.map((h) => {
+                const active = filters.hostId === h.serverId;
+                const label = h.label || h.serverId;
+                const offline = isHostOffline(h.status);
+                const dotColor = offline
+                  ? theme.colors.statusDanger
+                  : h.status === "online"
+                    ? theme.colors.accent
+                    : theme.colors.border;
+                return (
+                  <Pill
+                    key={h.serverId}
+                    label={label}
+                    active={active}
+                    dotColor={dotColor}
+                    theme={theme}
+                    accessibilityLabel={t("picker.filterHostLabel", { host: label })}
+                    onPress={() =>
+                      onChangeFilters({
+                        ...filters,
+                        hostId: active ? null : h.serverId,
+                        project: null,
+                      })
+                    }
+                  />
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
+
+        {projects.length > 0 ? (
+          <View style={styles.group}>
+            <Text style={styles.fieldLabel}>{t("filter.project")}</Text>
+            <View style={styles.pills}>
+              <Pill
+                label={t("filter.allProjects")}
+                active={filters.project === null}
+                theme={theme}
+                onPress={() => onChangeFilters({ ...filters, project: null })}
+              />
+              {projects.map((project) => {
+                const active = filters.project === project;
+                return (
+                  <Pill
+                    key={project}
+                    label={project}
+                    active={active}
+                    theme={theme}
+                    onPress={() =>
+                      onChangeFilters({
+                        ...filters,
+                        project: active ? null : project,
+                      })
+                    }
+                  />
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
+
+        <View style={styles.group}>
+          <Text style={styles.fieldLabel}>{t("filter.status")}</Text>
+          <View style={styles.pills}>
+            {statusOptions.map((opt) => (
+              <Pill
+                key={opt.value}
+                label={opt.label}
+                active={filters.status === opt.value}
+                theme={theme}
+                onPress={() => onChangeFilters({ ...filters, status: opt.value })}
+              />
+            ))}
+          </View>
+        </View>
+
+        <View style={styles.divider} />
+        <Text style={styles.sectionTitle}>{t("filter.sectionDisplay")}</Text>
+
+        <View style={styles.group}>
+          <Text style={styles.fieldLabel}>{t("filter.groupBy")}</Text>
+          <View style={styles.pills}>
+            {groupOptions.map((opt) => (
+              <Pill
+                key={opt.value}
+                label={opt.label}
+                active={effectiveGroupBy === opt.value}
+                theme={theme}
+                onPress={() => onChangePrefs({ groupBy: opt.value })}
+              />
+            ))}
+          </View>
+        </View>
+
+        <View style={styles.group}>
+          <Text style={styles.fieldLabel}>{t("filter.sortBy")}</Text>
+          <View style={styles.pills}>
+            {sortOptions.map((opt) => (
+              <Pill
+                key={opt.value}
+                label={opt.label}
+                active={prefs.sortBy === opt.value}
+                theme={theme}
+                onPress={() => onChangePrefs({ sortBy: opt.value })}
+              />
+            ))}
+          </View>
+        </View>
+
+        <ToggleRow
+          label={t("filter.showSubagents")}
+          value={prefs.showSubagents}
+          theme={theme}
+          onToggle={() => onChangePrefs({ showSubagents: !prefs.showSubagents })}
+        />
+        <ToggleRow
+          label={t("filter.showPreview")}
+          value={prefs.showPreview}
+          theme={theme}
+          onToggle={() => onChangePrefs({ showPreview: !prefs.showPreview })}
+        />
+        <ToggleRow
+          label={t("filter.showTimestamps")}
+          value={prefs.showTimestamps}
+          theme={theme}
+          onToggle={() => onChangePrefs({ showTimestamps: !prefs.showTimestamps })}
+        />
+
+        {hasAnythingToReset ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("filter.reset")}
+            style={styles.resetBtn}
+            onPress={onReset}
+          >
+            <Icon name="RotateCcw" size={14} color={theme.colors.foregroundMuted} />
+            <Text style={styles.resetText}>{t("filter.reset")}</Text>
+          </Pressable>
+        ) : null}
+      </Modal.Content>
+    </Modal>
+  );
+});

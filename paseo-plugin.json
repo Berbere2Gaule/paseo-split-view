@@ -1,0 +1,18 @@
+{
+  "id": "paseo-split-view",
+  "name": "Split view",
+  "description": "Display two conversations side by side across workspaces and connected devices.",
+  "icon": "assets/icon.png",
+  "media": [
+    "assets/screenshot-en.png"
+  ],
+  "requirements": {
+    "paseo": ">=0.21.5"
+  },
+  "translations": {
+    "fr": {
+      "name": "Vue scindée",
+      "description": "Affiche deux conversations côte à côte, même d'espaces de travail ou d'appareils différents."
+    }
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "name": "paseo-split-view",
+  "version": "0.1.0",
+  "description": "Display two Paseo conversations side by side across workspaces and connected devices.",
+  "author": "Berbere2Gaule",
+  "license": "MIT",
+  "homepage": "https://github.com/Berbere2Gaule/paseo-split-view#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Berbere2Gaule/paseo-split-view.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Berbere2Gaule/paseo-split-view/issues"
+  },
+  "keywords": [
+    "paseo",
+    "paseo-plugin",
+    "split-view",
+    "side-by-side",
+    "multi-device"
+  ],
+  "files": [
+    "paseo-plugin.json",
+    "OVERVIEW.md",
+    "OVERVIEW.*.md",
+    "LICENSE",
+    "assets/",
+    "index.client.tsx",
+    "client/",
+    "shared/"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/store.test.mjs"
+  },
+  "devDependencies": {
+    "@getpaseo/plugin": "0.21.5",
+    "@types/node": "^20.9.0",
+    "@types/react": "~19.2.0",
+    "react": "19.1.0",
+    "react-native": "0.81.5",
+    "typescript": "^5.9.3",
+    "zod": "^4.4.3"
+  }
+}

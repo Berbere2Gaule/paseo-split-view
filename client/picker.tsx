@@ -1,0 +1,788 @@
+import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
+import type { AgentRef, Group, PluginHostProps } from "@getpaseo/plugin/client";
+import { useAgent, useAgents, useWorkspace, useWorkspaces } from "@getpaseo/plugin/client";
+import {
+  FlatList as HostFlatList,
+  Icon,
+  ProviderIcon,
+  TextInput as HostTextInput,
+} from "@getpaseo/plugin/client/ui";
+import { memo, useCallback, useMemo, useState } from "react";
+import {
+  FlatList as NativeFlatList,
+  Platform,
+  Pressable,
+  ScrollView,
+  Text,
+  TextInput as NativeTextInput,
+  View,
+} from "react-native";
+import { useSplitTranslation, type Translate } from "./i18n";
+import {
+  countActiveFilters,
+  DEFAULT_FILTER_STATE,
+  hasCustomDisplay,
+  PickerFiltersModal,
+  type PickerFilterState,
+} from "./picker-filters";
+import {
+  fold,
+  formatConversationLabels,
+  relativeTime,
+  selectAgentDisplay,
+  selectWorkspaceDisplay,
+  statusText,
+  toneColor,
+  toneOf,
+  useHostInfo,
+  workspaceLabelOf,
+} from "./status";
+import { resetPickerPrefs, setPickerPrefs, usePickerPrefs } from "./store";
+
+type Theme = PluginHostProps["theme"];
+
+const List = typeof HostFlatList === "function" ? HostFlatList : NativeFlatList;
+const Input = HostTextInput ?? NativeTextInput;
+const hasProviderIcon = typeof ProviderIcon === "function";
+
+const ORDER_RECENT = ["lastActivityAt", "desc"] as const;
+const EMPTY_WORKSPACE_QUERY = { where: () => false };
+const EMPTY_WORKSPACE_GROUP_QUERY = {
+  where: () => false,
+  groupBy: () => "__empty__",
+};
+
+export interface PickedConversation {
+  agentId: string;
+  hostId: string;
+  workspaceId: string | null;
+}
+
+type ListItem =
+  | { readonly kind: "header"; readonly key: string; readonly title: string; readonly count: number }
+  | { readonly kind: "agent"; readonly key: string; readonly agentRef: AgentRef; readonly isFirst: boolean };
+
+function keyOfItem(item: ListItem): string {
+  return item.key;
+}
+
+function isGroupList(
+  value: readonly Group<AgentRef>[] | readonly AgentRef[],
+): value is readonly Group<AgentRef>[] {
+  return value.length > 0 && "items" in value[0];
+}
+
+function useStyles(theme: Theme, compact: boolean) {
+  return useMemo(
+    () => ({
+      root: { flex: 1, minWidth: 0, minHeight: 0 },
+      toolbar: {
+        flexDirection: "row" as const,
+        alignItems: "center" as const,
+        gap: 6,
+        marginHorizontal: compact ? 8 : 12,
+        marginTop: compact ? 8 : 12,
+        marginBottom: 4,
+      },
+      searchRow: {
+        flex: 1,
+        minWidth: 0,
+        flexDirection: "row" as const,
+        alignItems: "center" as const,
+        gap: 8,
+        paddingHorizontal: 10,
+        borderRadius: 8,
+        borderWidth: 1,
+        borderColor: theme.colors.border,
+        backgroundColor: theme.colors.surface1,
+      },
+      search: {
+        flex: 1,
+        minWidth: 0,
+        paddingVertical: 8,
+        color: theme.colors.foreground,
+        fontSize: theme.fontSize?.base ?? 14,
+      },
+      filterBtn: {
+        width: 36,
+        height: 36,
+        borderRadius: 8,
+        borderWidth: 1,
+        borderColor: theme.colors.border,
+        backgroundColor: theme.colors.surface1,
+        alignItems: "center" as const,
+        justifyContent: "center" as const,
+      },
+      filterBtnActive: {
+        borderColor: theme.colors.accent,
+        backgroundColor: theme.colors.surface2,
+      },
+      filterBadge: {
+        position: "absolute" as const,
+        top: 5,
+        right: 5,
+        width: 7,
+        height: 7,
+        borderRadius: 3.5,
+        backgroundColor: theme.colors.accent,
+      },
+      chipsWrap: {
+        flexGrow: 0,
+        marginTop: 4,
+        marginBottom: 2,
+      },
+      chipsRow: {
+        flexDirection: "row" as const,
+        alignItems: "center" as const,
+        gap: 6,
+        paddingHorizontal: compact ? 8 : 12,
+        paddingVertical: 2,
+      },
+      activeChip: {
+        flexDirection: "row" as const,
+        alignItems: "center" as const,
+        gap: 5,
+        paddingHorizontal: 9,
+        paddingVertical: 4,
+        borderRadius: 999,
+        borderWidth: 1,
+        borderColor: theme.colors.accent,
+        backgroundColor: theme.colors.surface2,
+        maxWidth: 180,
+      },
+      activeChipText: {
+        color: theme.colors.foreground,
+        fontSize: theme.fontSize?.sm ?? 12,
+        flexShrink: 1,
+      },
+      resetChip: {
+        flexDirection: "row" as const,
+        alignItems: "center" as const,
+        gap: 4,
+        paddingHorizontal: 9,
+        paddingVertical: 4,
+        borderRadius: 999,
+        borderWidth: 1,
+        borderColor: theme.colors.border,
+        backgroundColor: theme.colors.surface0,
+      },
+      resetChipText: {
+        color: theme.colors.foregroundMuted,
+        fontSize: theme.fontSize?.sm ?? 12,
+      },
+      list: { flex: 1, minWidth: 0, minHeight: 0 },
+      content: { padding: compact ? 8 : 12, gap: 2 },
+      sectionHeader: {
+        flexDirection: "row" as const,
+        alignItems: "center" as const,
+        gap: 6,
+        paddingHorizontal: 10,
+        paddingTop: 10,
+        paddingBottom: 4,
+      },
+      sectionTitle: {
+        color: theme.colors.foregroundMuted,
+        fontSize: Math.max(11, (theme.fontSize?.sm ?? 12) - 1),
+        fontWeight: "600" as const,
+        letterSpacing: 0.4,
+        textTransform: "uppercase" as const,
+        flexShrink: 1,
+      },
+      sectionCount: {
+        color: theme.colors.foregroundMuted,
+        fontSize: Math.max(10, (theme.fontSize?.sm ?? 12) - 1),
+        opacity: 0.7,
+      },
+      row: {
+        flexDirection: "row" as const,
+        alignItems: "center" as const,
+        gap: 10,
+        paddingHorizontal: 12,
+        paddingVertical: compact ? 12 : 9,
+        borderRadius: 8,
+      },
+      rowFirst: { backgroundColor: theme.colors.surface1 },
+      rowBody: { flex: 1, minWidth: 0, gap: 2 },
+      titleLine: { flexDirection: "row" as const, alignItems: "center" as const, gap: 6 },
+      title: {
+        flexShrink: 1,
+        color: theme.colors.foreground,
+        fontSize: theme.fontSize?.base ?? 14,
+      },
+      detail: {
+        color: theme.colors.foregroundMuted,
+        fontSize: theme.fontSize?.sm ?? 12,
+      },
+      preview: {
+        color: theme.colors.foregroundMuted,
+        fontSize: Math.max(11, (theme.fontSize?.sm ?? 12) - 1),
+        opacity: 0.78,
+      },
+      dot: { width: 8, height: 8, borderRadius: 4 },
+      mark: {
+        paddingHorizontal: 6,
+        paddingVertical: 1,
+        borderRadius: 4,
+        backgroundColor: theme.colors.surface2,
+        color: theme.colors.foregroundMuted,
+        fontSize: theme.fontSize?.sm ?? 11,
+        overflow: "hidden" as const,
+      },
+      hint: {
+        color: theme.colors.foregroundMuted,
+        fontSize: theme.fontSize?.sm ?? 12,
+        padding: 12,
+      },
+    }),
+    [theme, compact],
+  );
+}
+
+type Styles = ReturnType<typeof useStyles>;
+
+const ConversationRow = memo(function ConversationRow({
+  agentRef,
+  first,
+  mark,
+  hostLabel,
+  showHost,
+  showProject,
+  showPreview,
+  showTimestamps,
+  theme,
+  styles,
+  locale,
+  t,
+  onPick,
+}: {
+  agentRef: AgentRef;
+  first: boolean;
+  mark: string | undefined;
+  hostLabel: string | null;
+  showHost: boolean;
+  showProject: boolean;
+  showPreview: boolean;
+  showTimestamps: boolean;
+  theme: Theme;
+  styles: Styles;
+  locale: string;
+  t: Translate;
+  onPick(picked: PickedConversation): void;
+}) {
+  const agent = useAgent(agentRef, selectAgentDisplay);
+  const workspace = useWorkspace(agent ? agent.workspace : "", selectWorkspaceDisplay);
+  const press = useCallback(() => {
+    if (agent) {
+      onPick({
+        agentId: agent.id,
+        hostId: agent.hostId,
+        workspaceId: agent.workspaceId || null,
+      });
+    }
+  }, [agent, onPick]);
+  if (!agent) return null;
+
+  const labels = formatConversationLabels({
+    agent,
+    workspace,
+    hostLabel,
+    multiHost: showHost,
+    fallbackTitle: t("common.untitled"),
+  });
+  const details = [
+    showProject ? labels.project : null,
+    labels.host,
+    statusText(agent, t),
+    showTimestamps ? relativeTime(agent.lastActivityAt, t, locale) : null,
+  ].filter(Boolean);
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={[labels.primary, ...details, showPreview ? labels.agentTitle : null]
+        .filter(Boolean)
+        .join(", ")}
+      style={first ? [styles.row, styles.rowFirst] : styles.row}
+      onPress={press}
+    >
+      <View style={[styles.dot, { backgroundColor: toneColor(theme, toneOf(agent)) }]} />
+      <View style={styles.rowBody}>
+        <View style={styles.titleLine}>
+          {hasProviderIcon ? (
+            <ProviderIcon
+              provider={agent.provider}
+              hostId={agent.hostId}
+              size={13}
+              color={theme.colors.foregroundMuted}
+            />
+          ) : null}
+          <Text style={styles.title} numberOfLines={1}>
+            {labels.primary}
+          </Text>
+          {agent.parentAgentId ? <Text style={styles.mark}>{t("common.subagent")}</Text> : null}
+          {mark ? <Text style={styles.mark}>{mark}</Text> : null}
+        </View>
+        {details.length > 0 ? (
+          <Text style={styles.detail} numberOfLines={1}>
+            {details.join(" · ")}
+          </Text>
+        ) : null}
+        {showPreview && labels.agentTitle ? (
+          <Text style={styles.preview} numberOfLines={1}>
+            {labels.agentTitle}
+          </Text>
+        ) : null}
+      </View>
+    </Pressable>
+  );
+});
+
+/**
+ * Every conversation across connected hosts and workspaces, with Paseo-style search,
+ * device/workspace/status filtering, and persisted grouping/sorting/density controls.
+ */
+export const ConversationPicker = memo(function ConversationPicker({
+  theme,
+  layout,
+  marks,
+  onPick,
+}: Pick<PluginHostProps, "theme" | "layout"> & {
+  /** A short label for conversations already shown somewhere, keyed by `${hostId}:${agentId}`. */
+  marks?: Readonly<Record<string, string>>;
+  onPick(picked: PickedConversation): void;
+}) {
+  const styles = useStyles(theme, layout.compact);
+  const { locale, t } = useSplitTranslation();
+  const { hosts, labels: hostLabels, multiHost } = useHostInfo();
+  const prefs = usePickerPrefs();
+  const [query, setQuery] = useState("");
+  const [filters, setFilters] = useState<PickerFilterState>(DEFAULT_FILTER_STATE);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const needle = fold(query.trim());
+
+  const activeHostFilter =
+    filters.hostId && hosts.some((h) => h.serverId === filters.hostId) ? filters.hostId : null;
+  const hostFilterList = useMemo(
+    () => (activeHostFilter ? [activeHostFilter] : undefined),
+    [activeHostFilter],
+  );
+
+  const effectiveGroupBy =
+    prefs.groupBy === "host" && !multiHost
+      ? "none"
+      : prefs.groupBy === "workspace"
+        ? "project"
+        : prefs.groupBy;
+
+  const needWorkspaceLabels = prefs.sortBy === "title";
+  const needProjects =
+    filtersOpen || effectiveGroupBy === "project" || filters.project !== null;
+
+  // Lazy workspace metadata queries: skipped on default mount so opening the picker stays instant.
+  const groupWorkspaceByKey = useCallback(
+    (ws: PluginWorkspaceSnapshot) => ({
+      key: ws.ref.key,
+      title: workspaceLabelOf(ws) ?? ws.name,
+    }),
+    [],
+  );
+  const workspaceLabelQuery = useMemo(
+    () =>
+      needWorkspaceLabels
+        ? { hosts: hostFilterList, groupBy: groupWorkspaceByKey }
+        : EMPTY_WORKSPACE_GROUP_QUERY,
+    [needWorkspaceLabels, hostFilterList, groupWorkspaceByKey],
+  );
+  const workspaceGroups = useWorkspaces(workspaceLabelQuery);
+
+  const otherLabel = t("filter.otherGroup");
+  const groupWorkspaceByProject = useCallback(
+    (ws: PluginWorkspaceSnapshot) => {
+      const project = ws.projectDisplayName?.trim() || null;
+      return { key: project ?? "__other__", title: project ?? otherLabel };
+    },
+    [otherLabel],
+  );
+  const projectGroupQuery = useMemo(
+    () =>
+      needProjects
+        ? { hosts: hostFilterList, groupBy: groupWorkspaceByProject }
+        : EMPTY_WORKSPACE_GROUP_QUERY,
+    [needProjects, hostFilterList, groupWorkspaceByProject],
+  );
+  const projectGroups = useWorkspaces(projectGroupQuery);
+
+  const { projectOptions, workspaceLabels, workspaceProjects } = useMemo(() => {
+    const labels = new Map<string, string>();
+    for (const group of workspaceGroups) {
+      const ref = group.items[0];
+      if (!ref) continue;
+      labels.set(group.key, group.title ?? ref.id);
+    }
+
+    const projects = new Map<string, string>();
+    const projectSet = new Set<string>();
+    for (const group of projectGroups) {
+      const title = group.title ?? otherLabel;
+      if (group.items.length > 0 && group.key !== "__other__") projectSet.add(title);
+      for (const ref of group.items) projects.set(ref.key, title);
+    }
+    const sortedProjects = [...projectSet].sort((a, b) => a.localeCompare(b));
+    return { projectOptions: sortedProjects, workspaceLabels: labels, workspaceProjects: projects };
+  }, [workspaceGroups, projectGroups, otherLabel]);
+
+  const activeProject =
+    filters.project && (!needProjects || projectOptions.includes(filters.project))
+      ? filters.project
+      : null;
+
+  const matchWorkspace = useCallback(
+    (workspace: PluginWorkspaceSnapshot) => {
+      if (!needle) return false;
+      const hostLabel = hostLabels.get(workspace.hostId) ?? workspace.hostId;
+      return (
+        fold(workspace.title ?? "").includes(needle) ||
+        fold(workspace.name).includes(needle) ||
+        fold(workspace.projectDisplayName).includes(needle) ||
+        fold(workspace.directory).includes(needle) ||
+        fold(hostLabel).includes(needle)
+      );
+    },
+    [needle, hostLabels],
+  );
+  const matchingWorkspaceQuery = useMemo(
+    () => (needle ? { hosts: hostFilterList, where: matchWorkspace } : EMPTY_WORKSPACE_QUERY),
+    [needle, hostFilterList, matchWorkspace],
+  );
+  const matchingWorkspaces = useWorkspaces(matchingWorkspaceQuery);
+  const matchingWorkspaceKeys = useMemo(
+    () => new Set(matchingWorkspaces.map((ref) => ref.key)),
+    [matchingWorkspaces],
+  );
+
+  const where = useCallback(
+    (agent: PluginAgentSnapshot) => {
+      if (agent.background) return false;
+      if (!prefs.showSubagents && agent.parentAgentId) return false;
+      if (activeProject && workspaceProjects.get(agent.workspace.key) !== activeProject) return false;
+      if (filters.status === "active") {
+        const active =
+          agent.status === "running" ||
+          agent.status === "initializing" ||
+          agent.requiresAttention;
+        if (!active) return false;
+      } else if (filters.status === "attention") {
+        if (!agent.requiresAttention && agent.status !== "error") return false;
+      }
+      if (!needle) return true;
+      const hostLabel = hostLabels.get(agent.hostId) ?? agent.hostId;
+      return (
+        matchingWorkspaceKeys.has(agent.workspace.key) ||
+        fold(agent.title ?? "").includes(needle) ||
+        fold(agent.cwd).includes(needle) ||
+        fold(hostLabel).includes(needle)
+      );
+    },
+    [
+      prefs.showSubagents,
+      activeProject,
+      workspaceProjects,
+      filters.status,
+      needle,
+      matchingWorkspaceKeys,
+      hostLabels,
+    ],
+  );
+
+  const orderBy = useMemo(() => {
+    if (prefs.sortBy === "recent") return ORDER_RECENT;
+    return (a: PluginAgentSnapshot, b: PluginAgentSnapshot) => {
+      const labelA = workspaceLabels.get(a.workspace.key) ?? a.title ?? "";
+      const labelB = workspaceLabels.get(b.workspace.key) ?? b.title ?? "";
+      return labelA.localeCompare(labelB);
+    };
+  }, [prefs.sortBy, workspaceLabels]);
+
+  const groupBy = useMemo(() => {
+    if (effectiveGroupBy === "none") return undefined;
+    if (effectiveGroupBy === "host") {
+      return (agent: PluginAgentSnapshot) => ({
+        key: agent.hostId,
+        title: hostLabels.get(agent.hostId) ?? agent.hostId,
+      });
+    }
+    return (agent: PluginAgentSnapshot) => {
+      const project = workspaceProjects.get(agent.workspace.key) ?? otherLabel;
+      return { key: project, title: project };
+    };
+  }, [effectiveGroupBy, hostLabels, workspaceProjects, otherLabel]);
+
+  const agentQuery = useMemo(
+    () => ({ hosts: hostFilterList, where, orderBy, groupBy }),
+    [hostFilterList, where, orderBy, groupBy],
+  );
+  const result = useAgents(agentQuery);
+
+  const { items, firstRef } = useMemo(() => {
+    const out: ListItem[] = [];
+    let first: AgentRef | null = null;
+    if (isGroupList(result)) {
+      const sortedGroups = [...result].sort((a, b) =>
+        (a.title ?? a.key).localeCompare(b.title ?? b.key),
+      );
+      for (const group of sortedGroups) {
+        out.push({
+          kind: "header",
+          key: `hdr:${group.key}`,
+          title: group.title ?? group.key,
+          count: group.items.length,
+        });
+        for (const ref of group.items) {
+          const isFirst = first === null;
+          if (isFirst) first = ref;
+          out.push({ kind: "agent", key: ref.key, agentRef: ref, isFirst });
+        }
+      }
+    } else {
+      for (const ref of result) {
+        const isFirst = first === null;
+        if (isFirst) first = ref;
+        out.push({ kind: "agent", key: ref.key, agentRef: ref, isFirst });
+      }
+    }
+    return { items: out, firstRef: first };
+  }, [result]);
+
+  const firstWorkspaceId = useAgent(firstRef ?? "", (agent) => agent.workspaceId);
+  const submit = useCallback(() => {
+    if (firstRef) {
+      onPick({
+        agentId: firstRef.id,
+        hostId: firstRef.hostId,
+        workspaceId: firstWorkspaceId || null,
+      });
+    }
+  }, [firstRef, firstWorkspaceId, onPick]);
+
+  const resetAll = useCallback(() => {
+    setFilters(DEFAULT_FILTER_STATE);
+    resetPickerPrefs();
+  }, []);
+
+  const activeFilterCount = countActiveFilters(
+    { ...filters, hostId: activeHostFilter, project: activeProject },
+    prefs,
+    multiHost,
+  );
+  const filterButtonHighlighted = activeFilterCount > 0 || hasCustomDisplay(prefs, multiHost);
+
+  const activeChips = useMemo(() => {
+    const chips: Array<{ key: string; label: string; onClear(): void }> = [];
+    if (multiHost && activeHostFilter) {
+      chips.push({
+        key: "host",
+        label: hostLabels.get(activeHostFilter) ?? activeHostFilter,
+        onClear: () => setFilters((prev) => ({ ...prev, hostId: null, project: null })),
+      });
+    }
+    if (activeProject) {
+      chips.push({
+        key: "project",
+        label: activeProject,
+        onClear: () => setFilters((prev) => ({ ...prev, project: null })),
+      });
+    }
+    if (filters.status !== "all") {
+      chips.push({
+        key: "status",
+        label:
+          filters.status === "active" ? t("filter.statusActive") : t("filter.statusAttention"),
+        onClear: () => setFilters((prev) => ({ ...prev, status: "all" })),
+      });
+    }
+    if (!prefs.showSubagents) {
+      chips.push({
+        key: "subagents",
+        label: t("filter.hideSubagentsChip"),
+        onClear: () => setPickerPrefs({ showSubagents: true }),
+      });
+    }
+    return chips;
+  }, [
+    multiHost,
+    activeHostFilter,
+    activeProject,
+    filters.status,
+    prefs.showSubagents,
+    hostLabels,
+    t,
+  ]);
+
+  const showHostInRows =
+    multiHost && activeHostFilter === null && effectiveGroupBy !== "host";
+  const showProjectInRows = activeProject === null && effectiveGroupBy !== "project";
+
+  const renderItem = useCallback(
+    ({ item }: { item: ListItem }) => {
+      if (item.kind === "header") {
+        return (
+          <View style={styles.sectionHeader}>
+            <Text style={styles.sectionTitle} numberOfLines={1}>
+              {item.title}
+            </Text>
+            <Text style={styles.sectionCount}>{item.count}</Text>
+          </View>
+        );
+      }
+      return (
+        <ConversationRow
+          agentRef={item.agentRef}
+          first={item.isFirst && needle.length > 0}
+          mark={marks?.[`${item.agentRef.hostId}:${item.agentRef.id}`]}
+          hostLabel={hostLabels.get(item.agentRef.hostId) ?? item.agentRef.hostId}
+          showHost={showHostInRows}
+          showProject={showProjectInRows}
+          showPreview={prefs.showPreview}
+          showTimestamps={prefs.showTimestamps}
+          theme={theme}
+          styles={styles}
+          locale={locale}
+          t={t}
+          onPick={onPick}
+        />
+      );
+    },
+    [
+      styles,
+      needle,
+      marks,
+      hostLabels,
+      showHostInRows,
+      showProjectInRows,
+      prefs.showPreview,
+      prefs.showTimestamps,
+      theme,
+      locale,
+      t,
+      onPick,
+    ],
+  );
+
+  const listEmpty = useMemo(
+    () => (
+      <Text style={styles.hint}>
+        {needle || activeFilterCount > 0 ? t("picker.emptySearch") : t("picker.emptyList")}
+      </Text>
+    ),
+    [styles.hint, needle, activeFilterCount, t],
+  );
+
+  return (
+    <View style={styles.root}>
+      <View style={styles.toolbar}>
+        <View style={styles.searchRow}>
+          <Icon name="Search" size={14} color={theme.colors.foregroundMuted} />
+          <Input
+            value={query}
+            onChangeText={setQuery}
+            onSubmitEditing={submit}
+            placeholder={t("picker.searchPlaceholder")}
+            placeholderTextColor={theme.colors.foregroundMuted}
+            autoFocus={Platform.OS === "web" && !layout.compact}
+            autoCorrect={false}
+            autoCapitalize="none"
+            returnKeyType="go"
+            accessibilityLabel={t("picker.searchLabel")}
+            style={styles.search}
+          />
+          {query ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t("picker.clearSearch")}
+              onPress={() => setQuery("")}
+            >
+              <Icon name="X" size={14} color={theme.colors.foregroundMuted} />
+            </Pressable>
+          ) : null}
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t("filter.buttonLabel")}
+          accessibilityState={{ expanded: filtersOpen }}
+          {...({ title: t("filter.buttonLabel") } as object)}
+          style={filterButtonHighlighted ? [styles.filterBtn, styles.filterBtnActive] : styles.filterBtn}
+          onPress={() => setFiltersOpen(true)}
+        >
+          <Icon
+            name="SlidersHorizontal"
+            size={15}
+            color={filterButtonHighlighted ? theme.colors.foreground : theme.colors.foregroundMuted}
+          />
+          {filterButtonHighlighted ? <View style={styles.filterBadge} /> : null}
+        </Pressable>
+      </View>
+
+      {activeChips.length > 0 ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={styles.chipsWrap}
+          contentContainerStyle={styles.chipsRow}
+        >
+          {activeChips.map((chip) => (
+            <Pressable
+              key={chip.key}
+              accessibilityRole="button"
+              accessibilityLabel={t("filter.removeFilter", { label: chip.label })}
+              style={styles.activeChip}
+              onPress={chip.onClear}
+            >
+              <Text style={styles.activeChipText} numberOfLines={1}>
+                {chip.label}
+              </Text>
+              <Icon name="X" size={11} color={theme.colors.foregroundMuted} />
+            </Pressable>
+          ))}
+          {activeChips.length > 1 ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t("filter.reset")}
+              style={styles.resetChip}
+              onPress={resetAll}
+            >
+              <Text style={styles.resetChipText}>{t("filter.resetShort")}</Text>
+            </Pressable>
+          ) : null}
+        </ScrollView>
+      ) : null}
+
+      <List
+        style={styles.list}
+        contentContainerStyle={styles.content}
+        data={items}
+        keyExtractor={keyOfItem}
+        keyboardShouldPersistTaps="handled"
+        initialNumToRender={10}
+        maxToRenderPerBatch={8}
+        windowSize={5}
+        renderItem={renderItem}
+        ListEmptyComponent={listEmpty}
+      />
+
+      <PickerFiltersModal
+        open={filtersOpen}
+        onOpenChange={setFiltersOpen}
+        theme={theme}
+        t={t}
+        hosts={hosts}
+        multiHost={multiHost}
+        projects={projectOptions}
+        filters={{ ...filters, hostId: activeHostFilter, project: activeProject }}
+        prefs={prefs}
+        onChangeFilters={setFilters}
+        onChangePrefs={setPickerPrefs}
+        onReset={resetAll}
+      />
+    </View>
+  );
+});

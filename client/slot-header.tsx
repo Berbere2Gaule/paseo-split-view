@@ -1,0 +1,481 @@
+import type { PluginScreenProps } from "@getpaseo/plugin/client";
+import { useWorkspace } from "@getpaseo/plugin/client";
+import { AgentChat, Icon, ProviderIcon } from "@getpaseo/plugin/client/ui";
+import { memo, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { ActivityIndicator, Platform, Pressable, Text, View } from "react-native";
+import { useSplitTranslation } from "./i18n";
+import { ConversationPicker, type PickedConversation } from "./picker";
+import {
+  formatConversationLabels,
+  isHostOffline,
+  selectAgentDisplay,
+  selectWorkspaceDisplay,
+  sideLabel,
+  sideLabelCapital,
+  statusText,
+  toneColor,
+  toneOf,
+  useAgentByTarget,
+  useHostInfo,
+  useMissingSettled,
+} from "./status";
+import { SIDES, targetHostId, type AgentTarget, type Side, type Slots } from "./store";
+
+type Theme = PluginScreenProps["theme"];
+type Navigation = PluginScreenProps["navigation"];
+
+const hasAgentChat = typeof AgentChat === "function";
+const hasProviderIcon = typeof ProviderIcon === "function";
+
+export interface SlotActions {
+  onPick(side: Side): void;
+  onToggleMaximize(side: Side): void;
+  onClear(side: Side): void;
+}
+
+export function useSlotStyles(theme: Theme, compact: boolean) {
+  return useMemo(
+    () => ({
+      fill: { flex: 1, minWidth: 0, minHeight: 0 },
+      tabs: {
+        flexDirection: "row" as const,
+        gap: 6,
+        padding: 6,
+        borderBottomWidth: 1,
+        borderColor: theme.colors.border,
+        backgroundColor: theme.colors.surface1,
+      },
+      tab: {
+        flex: 1,
+        minWidth: 0,
+        flexDirection: "row" as const,
+        alignItems: "center" as const,
+        gap: 6,
+        paddingHorizontal: 10,
+        paddingVertical: 8,
+        borderRadius: 8,
+      },
+      tabActive: { backgroundColor: theme.colors.surface2 },
+      tabText: { flexShrink: 1, color: theme.colors.foregroundMuted, fontSize: theme.fontSize?.sm ?? 13 },
+      tabTextActive: { flexShrink: 1, color: theme.colors.foreground, fontSize: theme.fontSize?.sm ?? 13 },
+      header: {
+        flexDirection: "row" as const,
+        alignItems: "center" as const,
+        gap: 6,
+        paddingHorizontal: 10,
+        paddingVertical: 6,
+        borderBottomWidth: 1,
+        borderColor: theme.colors.border,
+        backgroundColor: theme.colors.surface1,
+      },
+      heading: { flex: 1, minWidth: 0 },
+      titleLine: { flexDirection: "row" as const, alignItems: "center" as const, gap: 6 },
+      title: { flexShrink: 1, color: theme.colors.foreground, fontSize: theme.fontSize?.sm ?? 13 },
+      subtitle: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize?.sm ?? 12 },
+      dot: { width: 8, height: 8, borderRadius: 4 },
+      actions: { flexDirection: "row" as const, alignItems: "center" as const },
+      button: { padding: compact ? 8 : 4, borderRadius: 6 },
+      empty: {
+        flex: 1,
+        minWidth: 0,
+        minHeight: 0,
+        alignItems: "center" as const,
+        justifyContent: "center" as const,
+        gap: 10,
+        padding: 20,
+      },
+      emptyTitle: {
+        color: theme.colors.foreground,
+        fontSize: theme.fontSize?.base ?? 14,
+        textAlign: "center" as const,
+      },
+      emptyText: {
+        color: theme.colors.foregroundMuted,
+        fontSize: theme.fontSize?.sm ?? 13,
+        textAlign: "center" as const,
+        maxWidth: 300,
+      },
+      primary: {
+        marginTop: 4,
+        paddingHorizontal: 14,
+        paddingVertical: 9,
+        borderRadius: 8,
+        backgroundColor: theme.colors.accent,
+      },
+      primaryText: { color: theme.colors.accentForeground, fontSize: theme.fontSize?.sm ?? 13 },
+    }),
+    [theme, compact],
+  );
+}
+
+export type SlotStyles = ReturnType<typeof useSlotStyles>;
+
+export function IconButton({
+  icon,
+  title,
+  theme,
+  styles,
+  onPress,
+}: {
+  icon: string;
+  title: string;
+  theme: Theme;
+  styles: SlotStyles;
+  onPress(): void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={title}
+      {...({ title } as object)}
+      style={styles.button}
+      onPress={onPress}
+    >
+      <Icon name={icon} size={15} color={theme.colors.foregroundMuted} />
+    </Pressable>
+  );
+}
+
+function PrimaryButton({ title, styles, onPress }: { title: string; styles: SlotStyles; onPress(): void }) {
+  return (
+    <Pressable accessibilityRole="button" style={styles.primary} onPress={onPress}>
+      <Text style={styles.primaryText}>{title}</Text>
+    </Pressable>
+  );
+}
+
+function SlotLoading({ theme, styles }: { theme: Theme; styles: SlotStyles }) {
+  return (
+    <View style={styles.empty}>
+      <ActivityIndicator size="small" color={theme.colors.foregroundMuted} />
+    </View>
+  );
+}
+
+/** Sidebar-aligned summary for a conversation target, plus host online/offline status. */
+function useSummary(target: AgentTarget | null, fallbackHostId: string) {
+  const { t } = useSplitTranslation();
+  const effectiveHostId = target ? targetHostId(target, fallbackHostId) : null;
+  const agent = useAgentByTarget(effectiveHostId, target?.agentId ?? null, selectAgentDisplay);
+  const workspace = useWorkspace(agent ? agent.workspace : "", selectWorkspaceDisplay);
+  const { labels: hostLabels, statuses: hostStatuses, multiHost } = useHostInfo();
+  const hostLabel = effectiveHostId ? (hostLabels.get(effectiveHostId) ?? effectiveHostId) : null;
+  const hostStatus = effectiveHostId ? (hostStatuses.get(effectiveHostId) ?? null) : null;
+  const labels = formatConversationLabels({
+    agent,
+    workspace,
+    hostLabel,
+    multiHost,
+    fallbackTitle: t("common.conversation"),
+  });
+  return {
+    agent,
+    effectiveHostId: effectiveHostId ?? fallbackHostId,
+    hostLabel: hostLabel ?? fallbackHostId,
+    hostStatus,
+    title: target ? labels.primary : null,
+    project: labels.project,
+    host: labels.host,
+    agentTitle: labels.agentTitle,
+    tone: toneOf(agent),
+    status: isHostOffline(hostStatus) ? t("status.offline") : statusText(agent, t),
+  };
+}
+
+/** The bar above a conversation and the conversation itself. Memoized so divider drags don't re-render chats. */
+export const ConversationSlot = memo(function ConversationSlot({
+  side,
+  target,
+  compact,
+  maximized,
+  styles,
+  theme,
+  fallbackHostId,
+  navigation,
+  actions,
+}: {
+  side: Side;
+  target: AgentTarget;
+  compact: boolean;
+  maximized: boolean;
+  styles: SlotStyles;
+  theme: Theme;
+  fallbackHostId: string;
+  navigation: Navigation;
+  actions: SlotActions;
+}) {
+  const { t } = useSplitTranslation();
+  const summary = useSummary(target, fallbackHostId);
+  // On mobile/tablet, paint headers and divider on frame 1 before mounting heavy AgentChat.
+  const [chatReady, setChatReady] = useState(Platform.OS === "web");
+  useEffect(() => {
+    if (chatReady) return;
+    const frame = requestAnimationFrame(() => setChatReady(true));
+    return () => cancelAnimationFrame(frame);
+  }, [chatReady]);
+  const word = sideLabel(t, side);
+  const place = [summary.project, summary.host].filter(Boolean).join(" · ");
+  const heading = compact ? place || summary.agentTitle || summary.title : summary.title;
+  const subtitle = compact
+    ? [summary.status, place ? summary.agentTitle : null].filter(Boolean).join(" · ")
+    : [summary.project, summary.host, summary.status, summary.agentTitle].filter(Boolean).join(" · ");
+
+  const hostOffline = isHostOffline(summary.hostStatus);
+  const missingSettled = useMissingSettled(
+    !summary.agent && summary.hostStatus === "online",
+    `${summary.effectiveHostId}:${target.agentId}`,
+  );
+
+  return (
+    <View style={styles.fill}>
+      <View style={styles.header}>
+        {hostOffline ? (
+          <View style={[styles.dot, { backgroundColor: theme.colors.statusDanger }]} />
+        ) : summary.tone === "idle" ? null : (
+          <View style={[styles.dot, { backgroundColor: toneColor(theme, summary.tone) }]} />
+        )}
+        <View style={styles.heading}>
+          <View style={styles.titleLine}>
+            {hasProviderIcon && summary.agent ? (
+              <ProviderIcon
+                provider={summary.agent.provider}
+                hostId={summary.effectiveHostId}
+                size={13}
+                color={theme.colors.foregroundMuted}
+              />
+            ) : null}
+            <Text style={styles.title} numberOfLines={1}>
+              {heading}
+            </Text>
+          </View>
+          {subtitle ? (
+            <Text style={styles.subtitle} numberOfLines={1}>
+              {subtitle}
+            </Text>
+          ) : null}
+        </View>
+        <View style={styles.actions}>
+          <IconButton
+            icon="ListTree"
+            title={t("slot.change", { side: word })}
+            theme={theme}
+            styles={styles}
+            onPress={() => actions.onPick(side)}
+          />
+          {navigation && summary.agent && !hostOffline ? (
+            <IconButton
+              icon="SquareArrowOutUpRight"
+              title={t("slot.openInWorkspace")}
+              theme={theme}
+              styles={styles}
+              onPress={() =>
+                navigation.openAgent({
+                  agentId: target.agentId,
+                  serverId: summary.effectiveHostId,
+                })
+              }
+            />
+          ) : null}
+          {compact ? null : (
+            <IconButton
+              icon={maximized ? "Minimize2" : "Maximize2"}
+              title={maximized ? t("slot.restore") : t("slot.maximize")}
+              theme={theme}
+              styles={styles}
+              onPress={() => actions.onToggleMaximize(side)}
+            />
+          )}
+          <IconButton
+            icon="X"
+            title={t("slot.clear", { side: word })}
+            theme={theme}
+            styles={styles}
+            onPress={() => actions.onClear(side)}
+          />
+        </View>
+      </View>
+      <View style={styles.fill}>
+        {hostOffline ? (
+          <View style={styles.empty}>
+            <Icon name="WifiOff" size={24} color={theme.colors.foregroundMuted} />
+            <Text style={styles.emptyTitle}>{t("slot.hostOfflineTitle")}</Text>
+            <Text style={styles.emptyText}>
+              {t("slot.hostOfflineDetail", { host: summary.hostLabel })}
+            </Text>
+            <PrimaryButton
+              title={t("slot.chooseAnother")}
+              styles={styles}
+              onPress={() => actions.onPick(side)}
+            />
+          </View>
+        ) : missingSettled ? (
+          <View style={styles.empty}>
+            <Icon name="MessageSquareOff" size={24} color={theme.colors.foregroundMuted} />
+            <Text style={styles.emptyTitle}>{t("slot.missingTitle")}</Text>
+            <Text style={styles.emptyText}>{t("slot.missingDetail")}</Text>
+            <PrimaryButton
+              title={t("slot.chooseAnother")}
+              styles={styles}
+              onPress={() => actions.onPick(side)}
+            />
+          </View>
+        ) : hasAgentChat ? (
+          <Suspense fallback={<SlotLoading theme={theme} styles={styles} />}>
+            {chatReady ? (
+              <AgentChat agentId={target.agentId} hostId={summary.effectiveHostId} />
+            ) : (
+              <SlotLoading theme={theme} styles={styles} />
+            )}
+          </Suspense>
+        ) : (
+          <View style={styles.empty}>
+            <Text style={styles.emptyText}>{t("slot.unsupported")}</Text>
+            {navigation ? (
+              <PrimaryButton
+                title={t("slot.openInTab")}
+                styles={styles}
+                onPress={() =>
+                  navigation.openAgent({
+                    agentId: target.agentId,
+                    serverId: summary.effectiveHostId,
+                  })
+                }
+              />
+            ) : null}
+          </View>
+        )}
+      </View>
+    </View>
+  );
+});
+
+export const PickerSlot = memo(function PickerSlot({
+  side,
+  subtitle,
+  cancellable,
+  marks,
+  styles,
+  theme,
+  layout,
+  onCancel,
+  onPick,
+}: {
+  side: Side;
+  subtitle?: string;
+  cancellable: boolean;
+  marks: Record<string, string>;
+  styles: SlotStyles;
+  theme: Theme;
+  layout: PluginScreenProps["layout"];
+  onCancel(): void;
+  onPick(side: Side, picked: PickedConversation): void;
+}) {
+  const { t } = useSplitTranslation();
+  const handlePick = useCallback(
+    (picked: PickedConversation) => onPick(side, picked),
+    [onPick, side],
+  );
+  return (
+    <View style={styles.fill}>
+      <View style={styles.header}>
+        <Icon name="ListTree" size={14} color={theme.colors.foregroundMuted} />
+        <View style={styles.heading}>
+          <Text style={styles.title} numberOfLines={1}>
+            {t("picker.title")}
+          </Text>
+          <Text style={styles.subtitle} numberOfLines={1}>
+            {subtitle ?? t("picker.forSide", { side: sideLabel(t, side) })}
+          </Text>
+        </View>
+        {cancellable ? (
+          <IconButton icon="X" title={t("common.cancel")} theme={theme} styles={styles} onPress={onCancel} />
+        ) : null}
+      </View>
+      <Suspense fallback={<SlotLoading theme={theme} styles={styles} />}>
+        <ConversationPicker
+          theme={theme}
+          layout={layout}
+          marks={marks}
+          onPick={handlePick}
+        />
+      </Suspense>
+    </View>
+  );
+});
+
+/** On a phone, one conversation at a time, with a tab for each side. */
+export function SideTabs({
+  active,
+  slots,
+  fallbackHostId,
+  theme,
+  styles,
+  onSelect,
+}: {
+  active: Side;
+  slots: Slots;
+  fallbackHostId: string;
+  theme: Theme;
+  styles: SlotStyles;
+  onSelect(side: Side): void;
+}) {
+  return (
+    <View style={styles.tabs} accessibilityRole="tablist">
+      {SIDES.map((side) => (
+        <SideTab
+          key={side}
+          side={side}
+          target={slots[side]}
+          fallbackHostId={fallbackHostId}
+          active={active === side}
+          theme={theme}
+          styles={styles}
+          onSelect={onSelect}
+        />
+      ))}
+    </View>
+  );
+}
+
+function SideTab({
+  side,
+  target,
+  fallbackHostId,
+  active,
+  theme,
+  styles,
+  onSelect,
+}: {
+  side: Side;
+  target: AgentTarget | null;
+  fallbackHostId: string;
+  active: boolean;
+  theme: Theme;
+  styles: SlotStyles;
+  onSelect(side: Side): void;
+}) {
+  const { t } = useSplitTranslation();
+  const summary = useSummary(target, fallbackHostId);
+  const sideCap = sideLabelCapital(t, side);
+  const label = summary.title ?? t("slot.emptyTab", { side: sideCap });
+  const hostOffline = target !== null && isHostOffline(summary.hostStatus);
+
+  return (
+    <Pressable
+      accessibilityRole="tab"
+      accessibilityState={{ selected: active }}
+      accessibilityLabel={`${sideCap}: ${label}${summary.status ? `, ${summary.status}` : ""}`}
+      style={active ? [styles.tab, styles.tabActive] : styles.tab}
+      onPress={() => onSelect(side)}
+    >
+      {hostOffline ? (
+        <View style={[styles.dot, { backgroundColor: theme.colors.statusDanger }]} />
+      ) : summary.tone === "idle" ? null : (
+        <View style={[styles.dot, { backgroundColor: toneColor(theme, summary.tone) }]} />
+      )}
+      <Text style={active ? styles.tabTextActive : styles.tabText} numberOfLines={1}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
