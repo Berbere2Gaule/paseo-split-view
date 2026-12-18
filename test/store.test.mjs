@@ -5,12 +5,19 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   clampRatio,
+  COMPOSER_MODE_VALUES,
+  composerPropFor,
+  DEFAULT_COMPOSER_MODES,
+  DEFAULT_ORIENTATION,
   DEFAULT_PICKER_PREFS,
   DEFAULT_RATIO,
   MAX_RATIO,
   MIN_RATIO,
+  nextComposerMode,
   normalizeTarget,
+  ORIENTATION_VALUES,
   other,
+  sameComposerModes,
   samePickerPrefs,
   sameTarget,
   targetHostId,
@@ -108,6 +115,20 @@ test("OVERVIEW docs follow Paseo registry rules (no install commands)", () => {
   }
 });
 
+test("composer mode helpers and orientation constants behave consistently", () => {
+  assert.deepEqual([...ORIENTATION_VALUES], ["horizontal", "vertical"]);
+  assert.equal(DEFAULT_ORIENTATION, "horizontal");
+  assert.deepEqual([...COMPOSER_MODE_VALUES], ["full", "simple", "watch"]);
+  assert.equal(nextComposerMode("full"), "simple");
+  assert.equal(nextComposerMode("simple"), "watch");
+  assert.equal(nextComposerMode("watch"), "full");
+  assert.equal(composerPropFor("full"), undefined);
+  assert.deepEqual(composerPropFor("simple"), { controls: "none" });
+  assert.equal(composerPropFor("watch"), false);
+  assert.equal(sameComposerModes(DEFAULT_COMPOSER_MODES, { left: "full", right: "full" }), true);
+  assert.equal(sameComposerModes(DEFAULT_COMPOSER_MODES, { left: "watch", right: "full" }), false);
+});
+
 test("manifest id, package name, icon, and media assets are valid and present", () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, "package.json"), "utf8"));
   const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, "paseo-plugin.json"), "utf8"));
@@ -117,5 +138,15 @@ test("manifest id, package name, icon, and media assets are valid and present", 
   assert.ok(Array.isArray(manifest.media) && manifest.media.length > 0, "manifest.media must have at least one image");
   for (const mediaPath of manifest.media) {
     assert.ok(fs.existsSync(path.join(rootDir, mediaPath)), `Missing ${mediaPath}`);
+  }
+  for (const [locale, entry] of Object.entries(manifest.translations ?? {})) {
+    if (Array.isArray(entry.media)) {
+      for (const mediaPath of entry.media) {
+        assert.ok(
+          fs.existsSync(path.join(rootDir, mediaPath)),
+          `Missing ${locale} media asset ${mediaPath}`,
+        );
+      }
+    }
   }
 });

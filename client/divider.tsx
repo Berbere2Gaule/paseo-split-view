@@ -2,7 +2,7 @@ import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useMemo, useRef, useState } from "react";
 import { PanResponder, Platform, Pressable, View, type ViewStyle } from "react-native";
-import { DEFAULT_RATIO, MAX_RATIO, MIN_RATIO } from "../shared/settings";
+import { DEFAULT_RATIO, MAX_RATIO, MIN_RATIO, type SplitOrientation } from "../shared/settings";
 import { useSplitTranslation } from "./i18n";
 import { setRatio } from "./store";
 
@@ -10,52 +10,93 @@ type Theme = PluginScreenProps["theme"];
 
 const isTouch = Platform.OS !== "web";
 
-/** Narrowest a conversation may get while dragging the divider, in px. */
+/** Narrowest / shortest a conversation may get while dragging the divider, in px. */
 const MIN_PANE_WIDTH = 300;
+const MIN_PANE_HEIGHT = isTouch ? 150 : 180;
 export const DIVIDER_WIDTH = isTouch ? 16 : 10;
 export const SWAP_SIZE = 24;
 
-const resizeCursor: ViewStyle | null =
+const colResizeCursor: ViewStyle | null =
   Platform.OS === "web" ? ({ cursor: "col-resize" } as unknown as ViewStyle) : null;
+const rowResizeCursor: ViewStyle | null =
+  Platform.OS === "web" ? ({ cursor: "row-resize" } as unknown as ViewStyle) : null;
 
-export function clampForWidth(ratio: number, width: number): number {
-  const edge = width > 0 ? Math.min(0.5, Math.max(MIN_RATIO, MIN_PANE_WIDTH / width)) : MIN_RATIO;
+export function clampForSize(
+  ratio: number,
+  size: number,
+  orientation: SplitOrientation = "horizontal",
+): number {
+  const minPane = orientation === "vertical" ? MIN_PANE_HEIGHT : MIN_PANE_WIDTH;
+  const edge = size > 0 ? Math.min(0.5, Math.max(MIN_RATIO, minPane / size)) : MIN_RATIO;
   return Math.min(Math.max(ratio, edge), Math.min(MAX_RATIO, 1 - edge));
 }
 
+export function clampForWidth(ratio: number, width: number): number {
+  return clampForSize(ratio, width, "horizontal");
+}
+
 /**
- * The vertical separator between the two conversations. Drag it to resize, or double-click /
- * double-tap it to reset to 50/50.
+ * The separator between the two conversations (vertical in side-by-side mode, horizontal when
+ * stacked). Drag it to resize, or double-click / double-tap it to reset to 50/50.
  */
-export function Divider({ ratio, width, theme }: { ratio: number; width: number; theme: Theme }) {
+export function Divider({
+  ratio,
+  size,
+  orientation = "horizontal",
+  theme,
+}: {
+  ratio: number;
+  size: number;
+  orientation?: SplitOrientation;
+  theme: Theme;
+}) {
   const { t } = useSplitTranslation();
   const [dragging, setDragging] = useState(false);
   const ratioRef = useRef(ratio);
-  const widthRef = useRef(width);
+  const sizeRef = useRef(size);
+  const orientationRef = useRef(orientation);
   ratioRef.current = ratio;
-  widthRef.current = width;
+  sizeRef.current = size;
+  orientationRef.current = orientation;
   const start = useRef(ratio);
   const lastTap = useRef(0);
+  const isVertical = orientation === "vertical";
 
   const styles = useMemo(
     () => ({
-      divider: {
+      dividerHorizontal: {
         width: DIVIDER_WIDTH,
         alignItems: "center" as const,
         justifyContent: "center" as const,
         backgroundColor: theme.colors.surface0,
       },
-      line: {
+      dividerVertical: {
+        height: DIVIDER_WIDTH,
+        alignItems: "center" as const,
+        justifyContent: "center" as const,
+        backgroundColor: theme.colors.surface0,
+      },
+      lineHorizontal: {
         width: 1,
         flex: 1,
         backgroundColor: theme.colors.border,
       },
-      lineActive: {
+      lineHorizontalActive: {
         width: 2,
         flex: 1,
         backgroundColor: theme.colors.accent,
       },
-      grip: {
+      lineVertical: {
+        height: 1,
+        width: "100%" as const,
+        backgroundColor: theme.colors.border,
+      },
+      lineVerticalActive: {
+        height: 2,
+        width: "100%" as const,
+        backgroundColor: theme.colors.accent,
+      },
+      gripHorizontal: {
         position: "absolute" as const,
         width: 4,
         height: 36,
@@ -63,10 +104,26 @@ export function Divider({ ratio, width, theme }: { ratio: number; width: number;
         backgroundColor: theme.colors.foregroundMuted,
         opacity: 0.35,
       },
-      gripActive: {
+      gripHorizontalActive: {
         position: "absolute" as const,
         width: 4,
         height: 44,
+        borderRadius: 2,
+        backgroundColor: theme.colors.accent,
+        opacity: 1,
+      },
+      gripVertical: {
+        position: "absolute" as const,
+        width: 36,
+        height: 4,
+        borderRadius: 2,
+        backgroundColor: theme.colors.foregroundMuted,
+        opacity: 0.35,
+      },
+      gripVerticalActive: {
+        position: "absolute" as const,
+        width: 44,
+        height: 4,
         borderRadius: 2,
         backgroundColor: theme.colors.accent,
         opacity: 1,
@@ -86,8 +143,10 @@ export function Divider({ ratio, width, theme }: { ratio: number; width: number;
           setDragging(true);
         },
         onPanResponderMove: (_event, gesture) => {
-          const total = widthRef.current;
-          if (total > 0) setRatio(clampForWidth(start.current + gesture.dx / total, total));
+          const total = sizeRef.current;
+          const axis = orientationRef.current;
+          const delta = axis === "vertical" ? gesture.dy : gesture.dx;
+          if (total > 0) setRatio(clampForSize(start.current + delta / total, total, axis));
         },
         onPanResponderRelease: (_event, gesture) => {
           setDragging(false);
@@ -105,50 +164,74 @@ export function Divider({ ratio, width, theme }: { ratio: number; width: number;
     [],
   );
 
-  const step = (delta: number) => setRatio(clampForWidth(ratioRef.current + delta, widthRef.current));
+  const step = (delta: number) =>
+    setRatio(clampForSize(ratioRef.current + delta, sizeRef.current, orientationRef.current));
+
+  const dividerStyle = isVertical ? styles.dividerVertical : styles.dividerHorizontal;
+  const lineStyle = isVertical
+    ? dragging
+      ? styles.lineVerticalActive
+      : styles.lineVertical
+    : dragging
+      ? styles.lineHorizontalActive
+      : styles.lineHorizontal;
+  const gripStyle = isVertical
+    ? dragging
+      ? styles.gripVerticalActive
+      : styles.gripVertical
+    : dragging
+      ? styles.gripHorizontalActive
+      : styles.gripHorizontal;
 
   return (
     <View
       {...responder.panHandlers}
       accessible
       accessibilityRole="adjustable"
-      accessibilityLabel={t("divider.label")}
+      accessibilityLabel={t(isVertical ? "divider.labelVertical" : "divider.label")}
       accessibilityHint={t("divider.hint")}
-      accessibilityValue={{ text: t("divider.value", { percent: Math.round(ratio * 100) }) }}
+      accessibilityValue={{
+        text: t(isVertical ? "divider.valueVertical" : "divider.value", {
+          percent: Math.round(ratio * 100),
+        }),
+      }}
       accessibilityActions={[{ name: "increment" }, { name: "decrement" }, { name: "activate" }]}
       onAccessibilityAction={(event) => {
         if (event.nativeEvent.actionName === "increment") step(0.05);
         else if (event.nativeEvent.actionName === "decrement") step(-0.05);
         else setRatio(DEFAULT_RATIO);
       }}
-      style={[styles.divider, resizeCursor]}
+      style={[dividerStyle, isVertical ? rowResizeCursor : colResizeCursor]}
     >
-      <View style={dragging ? styles.lineActive : styles.line} />
-      <View style={dragging ? styles.gripActive : styles.grip} />
+      <View style={lineStyle} />
+      <View style={gripStyle} />
     </View>
   );
 }
 
-/** Circular swap button positioned directly on the seam between the two conversation headers. */
+/** Circular swap button positioned cleanly on the seam between the two conversations. */
 export function SwapButton({
   ratio,
   width,
+  height,
+  orientation = "horizontal",
   theme,
   onSwap,
 }: {
   ratio: number;
   width: number;
+  height: number;
+  orientation?: SplitOrientation;
   theme: Theme;
   onSwap(): void;
 }) {
   const { t } = useSplitTranslation();
-  const left = Math.round((width - DIVIDER_WIDTH) * ratio + DIVIDER_WIDTH / 2 - SWAP_SIZE / 2);
+  const isVertical = orientation === "vertical";
   const label = t("slot.swap");
 
-  const style = useMemo(
+  const baseStyle = useMemo(
     () => ({
       position: "absolute" as const,
-      top: 11,
       width: SWAP_SIZE,
       height: SWAP_SIZE,
       borderRadius: SWAP_SIZE / 2,
@@ -162,16 +245,30 @@ export function SwapButton({
     [theme],
   );
 
+  const posStyle = isVertical
+    ? {
+        top: Math.round((height - DIVIDER_WIDTH) * ratio + DIVIDER_WIDTH / 2 - SWAP_SIZE / 2),
+        right: 14,
+      }
+    : {
+        top: 11,
+        left: Math.round((width - DIVIDER_WIDTH) * ratio + DIVIDER_WIDTH / 2 - SWAP_SIZE / 2),
+      };
+
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
       {...({ title: label } as object)}
       hitSlop={6}
-      style={[style, { left }]}
+      style={[baseStyle, posStyle]}
       onPress={onSwap}
     >
-      <Icon name="ArrowLeftRight" size={12} color={theme.colors.foregroundMuted} />
+      <Icon
+        name={isVertical ? "ArrowUpDown" : "ArrowLeftRight"}
+        size={12}
+        color={theme.colors.foregroundMuted}
+      />
     </Pressable>
   );
 }

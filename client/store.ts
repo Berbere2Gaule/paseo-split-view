@@ -2,23 +2,34 @@ import { useSettings } from "@getpaseo/plugin/client";
 import { memo, useEffect, useRef, useSyncExternalStore } from "react";
 import {
   clampRatio,
+  composerPropFor,
+  DEFAULT_COMPOSER_MODES,
+  DEFAULT_ORIENTATION,
   DEFAULT_PICKER_PREFS,
   DEFAULT_RATIO,
+  nextComposerMode,
   normalizeTarget,
+  sameComposerModes,
   samePickerPrefs,
   sameTarget,
   withAgent,
   type AgentTarget,
+  type ComposerMode,
+  type ComposerModes,
   type PickerPrefs,
   type Side,
   type Slots,
+  type SplitOrientation,
 } from "../shared/logic";
 import { layoutSettings, type LayoutSettings } from "../shared/settings";
 
 export {
   clampRatio,
+  composerPropFor,
+  nextComposerMode,
   normalizeTarget,
   other,
+  sameComposerModes,
   samePickerPrefs,
   sameTarget,
   SIDES,
@@ -26,13 +37,18 @@ export {
   targetKey,
   withAgent,
   type AgentTarget,
+  type ComposerMode,
+  type ComposerModes,
   type Side,
   type Slots,
+  type SplitOrientation,
 } from "../shared/logic";
 
 export interface SplitState extends Slots {
-  /** The share of the width the left conversation takes. */
+  /** The share of the width (or height when stacked) the first conversation takes. */
   ratio: number;
+  orientation: SplitOrientation;
+  composer: ComposerModes;
   prefs: PickerPrefs;
 }
 
@@ -44,17 +60,30 @@ export interface PendingIntent {
 
 let currentSlots: Slots = { left: null, right: null };
 let currentRatio: number = DEFAULT_RATIO;
+let currentOrientation: SplitOrientation = DEFAULT_ORIENTATION;
+let currentComposer: ComposerModes = DEFAULT_COMPOSER_MODES;
 let currentPrefs: PickerPrefs = DEFAULT_PICKER_PREFS;
-let current: SplitState = { left: null, right: null, ratio: DEFAULT_RATIO, prefs: DEFAULT_PICKER_PREFS };
+let current: SplitState = {
+  left: null,
+  right: null,
+  ratio: DEFAULT_RATIO,
+  orientation: DEFAULT_ORIENTATION,
+  composer: DEFAULT_COMPOSER_MODES,
+  prefs: DEFAULT_PICKER_PREFS,
+};
 let pendingIntent: PendingIntent | null = null;
 let intentSeq = 0;
 let hydrated = false;
 let ratioChanged = false;
+let orientationChanged = false;
+let composerChanged = false;
 let prefsChanged = false;
 
 const stateListeners = new Set<() => void>();
 const slotListeners = new Set<() => void>();
 const ratioListeners = new Set<() => void>();
+const orientationListeners = new Set<() => void>();
+const composerListeners = new Set<() => void>();
 const prefsListeners = new Set<() => void>();
 const intentListeners = new Set<() => void>();
 
@@ -67,8 +96,12 @@ function update(next: SplitState) {
   const rightChanged = !sameTarget(next.right, currentSlots.right);
   const slotsChanged = leftChanged || rightChanged;
   const didRatioChange = next.ratio !== currentRatio;
+  const didOrientationChange = next.orientation !== currentOrientation;
+  const didComposerChange = !sameComposerModes(next.composer, currentComposer);
   const didPrefsChange = !samePickerPrefs(next.prefs, currentPrefs);
-  if (!slotsChanged && !didRatioChange && !didPrefsChange) return;
+  if (!slotsChanged && !didRatioChange && !didOrientationChange && !didComposerChange && !didPrefsChange) {
+    return;
+  }
 
   if (slotsChanged) {
     // Preserve unchanged side's target reference so memoized ConversationSlot on the other side never re-renders.
@@ -78,16 +111,22 @@ function update(next: SplitState) {
     };
   }
   if (didRatioChange) currentRatio = next.ratio;
+  if (didOrientationChange) currentOrientation = next.orientation;
+  if (didComposerChange) currentComposer = next.composer;
   if (didPrefsChange) currentPrefs = next.prefs;
   current = {
     left: currentSlots.left,
     right: currentSlots.right,
     ratio: currentRatio,
+    orientation: currentOrientation,
+    composer: currentComposer,
     prefs: currentPrefs,
   };
 
   if (slotsChanged) notify(slotListeners);
   if (didRatioChange) notify(ratioListeners);
+  if (didOrientationChange) notify(orientationListeners);
+  if (didComposerChange) notify(composerListeners);
   if (didPrefsChange) notify(prefsListeners);
   notify(stateListeners);
 }
@@ -104,6 +143,14 @@ export function getRatio(): number {
   return currentRatio;
 }
 
+export function getOrientation(): SplitOrientation {
+  return currentOrientation;
+}
+
+export function getComposerModes(): ComposerModes {
+  return currentComposer;
+}
+
 export function getPickerPrefs(): PickerPrefs {
   return currentPrefs;
 }
@@ -113,6 +160,19 @@ export function setSlots(slots: Slots) {
     left: normalizeTarget(slots.left),
     right: normalizeTarget(slots.right),
     ratio: currentRatio,
+    orientation: currentOrientation,
+    composer: currentComposer,
+    prefs: currentPrefs,
+  });
+}
+
+export function swapSlotsAndModes() {
+  update({
+    left: currentSlots.right,
+    right: currentSlots.left,
+    ratio: currentRatio,
+    orientation: currentOrientation,
+    composer: { left: currentComposer.right, right: currentComposer.left },
     prefs: currentPrefs,
   });
 }
@@ -123,8 +183,42 @@ export function setRatio(ratio: number) {
     left: currentSlots.left,
     right: currentSlots.right,
     ratio: clampRatio(ratio),
+    orientation: currentOrientation,
+    composer: currentComposer,
     prefs: currentPrefs,
   });
+}
+
+export function setOrientation(orientation: SplitOrientation) {
+  orientationChanged = true;
+  update({
+    left: currentSlots.left,
+    right: currentSlots.right,
+    ratio: currentRatio,
+    orientation,
+    composer: currentComposer,
+    prefs: currentPrefs,
+  });
+}
+
+export function toggleOrientation() {
+  setOrientation(currentOrientation === "horizontal" ? "vertical" : "horizontal");
+}
+
+export function setComposerMode(side: Side, mode: ComposerMode) {
+  composerChanged = true;
+  update({
+    left: currentSlots.left,
+    right: currentSlots.right,
+    ratio: currentRatio,
+    orientation: currentOrientation,
+    composer: { ...currentComposer, [side]: mode },
+    prefs: currentPrefs,
+  });
+}
+
+export function cycleComposerMode(side: Side) {
+  setComposerMode(side, nextComposerMode(currentComposer[side]));
 }
 
 export function setPickerPrefs(patch: Partial<PickerPrefs>) {
@@ -133,6 +227,8 @@ export function setPickerPrefs(patch: Partial<PickerPrefs>) {
     left: currentSlots.left,
     right: currentSlots.right,
     ratio: currentRatio,
+    orientation: currentOrientation,
+    composer: currentComposer,
     prefs: { ...currentPrefs, ...patch },
   });
 }
@@ -181,6 +277,13 @@ function prefsFromSettings(saved: LayoutSettings): PickerPrefs {
   };
 }
 
+function composerFromSettings(saved: LayoutSettings): ComposerModes {
+  return {
+    left: saved.leftComposer,
+    right: saved.rightComposer,
+  };
+}
+
 /** Applies the saved layout once, without undoing what the user already did in this session. */
 function hydrate(saved: LayoutSettings) {
   if (hydrated) return;
@@ -191,6 +294,8 @@ function hydrate(saved: LayoutSettings) {
     left: empty ? savedSlots.left : currentSlots.left,
     right: empty ? savedSlots.right : currentSlots.right,
     ratio: ratioChanged ? currentRatio : clampRatio(saved.ratio),
+    orientation: orientationChanged ? currentOrientation : saved.orientation,
+    composer: composerChanged ? currentComposer : composerFromSettings(saved),
     prefs: prefsChanged ? currentPrefs : prefsFromSettings(saved),
   });
 }
@@ -207,6 +312,8 @@ function subscribeTo(set: Set<() => void>) {
 const subscribeState = subscribeTo(stateListeners);
 const subscribeSlots = subscribeTo(slotListeners);
 const subscribeRatio = subscribeTo(ratioListeners);
+const subscribeOrientation = subscribeTo(orientationListeners);
+const subscribeComposer = subscribeTo(composerListeners);
 const subscribePrefs = subscribeTo(prefsListeners);
 const subscribeIntent = subscribeTo(intentListeners);
 
@@ -218,6 +325,16 @@ export function useSplitSlots(): Slots {
 /** Subscribes only to the split ratio. */
 export function useSplitRatio(): number {
   return useSyncExternalStore(subscribeRatio, getRatio, getRatio);
+}
+
+/** Subscribes only to the split orientation (side-by-side vs stacked). */
+export function useSplitOrientation(): SplitOrientation {
+  return useSyncExternalStore(subscribeOrientation, getOrientation, getOrientation);
+}
+
+/** Subscribes only to per-side composer modes. */
+export function useComposerModes(): ComposerModes {
+  return useSyncExternalStore(subscribeComposer, getComposerModes, getComposerModes);
 }
 
 /** Subscribes only to picker display preferences. */
@@ -245,16 +362,29 @@ function activeWriter(): PersistenceWriter | undefined {
 export function resetStore() {
   currentSlots = { left: null, right: null };
   currentRatio = DEFAULT_RATIO;
+  currentOrientation = DEFAULT_ORIENTATION;
+  currentComposer = DEFAULT_COMPOSER_MODES;
   currentPrefs = DEFAULT_PICKER_PREFS;
-  current = { left: null, right: null, ratio: DEFAULT_RATIO, prefs: DEFAULT_PICKER_PREFS };
+  current = {
+    left: null,
+    right: null,
+    ratio: DEFAULT_RATIO,
+    orientation: DEFAULT_ORIENTATION,
+    composer: DEFAULT_COMPOSER_MODES,
+    prefs: DEFAULT_PICKER_PREFS,
+  };
   pendingIntent = null;
   hydrated = false;
   ratioChanged = false;
+  orientationChanged = false;
+  composerChanged = false;
   prefsChanged = false;
   writers.clear();
   stateListeners.clear();
   slotListeners.clear();
   ratioListeners.clear();
+  orientationListeners.clear();
+  composerListeners.clear();
   prefsListeners.clear();
   intentListeners.clear();
 }
@@ -265,6 +395,8 @@ function matchesSaved(saved: LayoutSettings, state: SplitState): boolean {
     sameTarget(savedSlots.left, state.left) &&
     sameTarget(savedSlots.right, state.right) &&
     saved.ratio === state.ratio &&
+    saved.orientation === state.orientation &&
+    sameComposerModes(composerFromSettings(saved), state.composer) &&
     samePickerPrefs(prefsFromSettings(saved), state.prefs)
   );
 }
@@ -317,6 +449,9 @@ function useLayoutPersistence() {
               right: latestState.right?.agentId ?? null,
               rightHost: latestState.right?.hostId ?? null,
               ratio: latestState.ratio,
+              orientation: latestState.orientation,
+              leftComposer: latestState.composer.left,
+              rightComposer: latestState.composer.right,
               groupBy: latestState.prefs.groupBy,
               sortBy: latestState.prefs.sortBy,
               showSubagents: latestState.prefs.showSubagents,

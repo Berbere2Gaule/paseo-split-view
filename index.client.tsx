@@ -155,6 +155,22 @@ export default function contribute(client: PluginClientContext) {
       context: "global",
     }),
     client.addKeybinding({ action: "reset-width", combo: "Mod+Shift+0", when: { scope: SCOPE } }),
+    client.addAction({
+      id: "toggle-orientation",
+      title: messages.message("actions.toggleOrientation"),
+      icon: "Rows2",
+      context: "global",
+    }),
+    client.addKeybinding({
+      action: "toggle-orientation",
+      combo: "Mod+Shift+L",
+      when: { scope: SCOPE },
+    }),
+    client.addCommandCenterItem({
+      id: "cc-toggle-orientation",
+      action: "toggle-orientation",
+      keywords: ["split", "stack", "vertical", "horizontal", "empiler"],
+    }),
   );
 
   const headerButtons = registerHeaderButtons(client, { send, pickFor, openBesideInSplit });

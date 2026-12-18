@@ -3,7 +3,7 @@ import type { AgentRef, PluginHostProps, PluginHostSummary } from "@getpaseo/plu
 import { useAgent, useAgents, useHosts } from "@getpaseo/plugin/client";
 import { useEffect, useMemo, useState } from "react";
 import type { Translate } from "./i18n";
-import type { Side } from "./store";
+import type { ComposerMode, Side, SplitOrientation } from "./store";
 
 type Theme = PluginHostProps["theme"];
 
@@ -145,12 +145,42 @@ export function formatConversationLabels(input: {
   return { primary, project, host, agentTitle };
 }
 
-export function sideLabel(t: Translate, side: Side): string {
+export function sideLabel(
+  t: Translate,
+  side: Side,
+  orientation: SplitOrientation = "horizontal",
+): string {
+  if (orientation === "vertical") return t(side === "left" ? "common.top" : "common.bottom");
   return t(side === "left" ? "common.left" : "common.right");
 }
 
-export function sideLabelCapital(t: Translate, side: Side): string {
+export function sideLabelCapital(
+  t: Translate,
+  side: Side,
+  orientation: SplitOrientation = "horizontal",
+): string {
+  if (orientation === "vertical") {
+    return t(side === "left" ? "common.topCapital" : "common.bottomCapital");
+  }
   return t(side === "left" ? "common.leftCapital" : "common.rightCapital");
+}
+
+export function composerModeIcon(mode: ComposerMode): string {
+  if (mode === "watch") return "Eye";
+  if (mode === "simple") return "PenLine";
+  return "MessageSquare";
+}
+
+export function composerModeTooltip(t: Translate, mode: ComposerMode): string {
+  if (mode === "watch") return t("slot.composerWatch");
+  if (mode === "simple") return t("slot.composerSimple");
+  return t("slot.composerFull");
+}
+
+export function composerModeShort(t: Translate, mode: ComposerMode): string {
+  if (mode === "watch") return t("slot.composerWatchShort");
+  if (mode === "simple") return t("slot.composerSimpleShort");
+  return t("slot.composerFullShort");
 }
 
 export function toneOf(agent: StatusFields | null): Tone {

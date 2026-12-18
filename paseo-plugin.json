@@ -1,7 +1,7 @@
 {
   "id": "paseo-split-view",
   "name": "Split view",
-  "description": "Display two conversations side by side across workspaces and connected devices.",
+  "description": "Lightweight, client-only split view for two Paseo conversations across workspaces and devices — desktop, tablet, and mobile.",
   "icon": "assets/icon.png",
   "media": [
     "assets/screenshot-en.png"
@@ -12,7 +12,10 @@
   "translations": {
     "fr": {
       "name": "Vue scindée",
-      "description": "Affiche deux conversations côte à côte, même d'espaces de travail ou d'appareils différents."
+      "description": "Vue scindée légère et 100 % client pour deux conversations Paseo multi-espaces et multi-appareils — ordinateur, tablette et mobile.",
+      "media": [
+        "assets/screenshot-fr.png"
+      ]
     }
   }
 }

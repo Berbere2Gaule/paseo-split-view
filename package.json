@@ -1,7 +1,7 @@
 {
   "name": "paseo-split-view",
   "version": "0.1.0",
-  "description": "Display two Paseo conversations side by side across workspaces and connected devices.",
+  "description": "Lightweight, client-only split view for two Paseo conversations across workspaces and devices — desktop, tablet, and mobile.",
   "author": "Berbere2Gaule",
   "license": "MIT",
   "homepage": "https://github.com/Berbere2Gaule/paseo-split-view#readme",
@@ -17,7 +17,11 @@
     "paseo-plugin",
     "split-view",
     "side-by-side",
-    "multi-device"
+    "stacked",
+    "watch-mode",
+    "multi-device",
+    "mobile",
+    "tablet"
   ],
   "files": [
     "paseo-plugin.json",

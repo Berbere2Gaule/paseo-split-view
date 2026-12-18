@@ -6,6 +6,8 @@ import { ActivityIndicator, Platform, Pressable, Text, View } from "react-native
 import { useSplitTranslation } from "./i18n";
 import { ConversationPicker, type PickedConversation } from "./picker";
 import {
+  composerModeIcon,
+  composerModeTooltip,
   formatConversationLabels,
   isHostOffline,
   selectAgentDisplay,
@@ -19,7 +21,16 @@ import {
   useHostInfo,
   useMissingSettled,
 } from "./status";
-import { SIDES, targetHostId, type AgentTarget, type Side, type Slots } from "./store";
+import {
+  composerPropFor,
+  SIDES,
+  targetHostId,
+  type AgentTarget,
+  type ComposerMode,
+  type Side,
+  type Slots,
+  type SplitOrientation,
+} from "./store";
 
 type Theme = PluginScreenProps["theme"];
 type Navigation = PluginScreenProps["navigation"];
@@ -27,8 +38,15 @@ type Navigation = PluginScreenProps["navigation"];
 const hasAgentChat = typeof AgentChat === "function";
 const hasProviderIcon = typeof ProviderIcon === "function";
 
+export interface LayoutToggleControl {
+  readonly icon: string;
+  readonly title: string;
+  readonly onPress: () => void;
+}
+
 export interface SlotActions {
   onPick(side: Side): void;
+  onCycleComposer(side: Side): void;
   onToggleMaximize(side: Side): void;
   onClear(side: Side): void;
 }
@@ -74,7 +92,20 @@ export function useSlotStyles(theme: Theme, compact: boolean) {
       subtitle: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize?.sm ?? 12 },
       dot: { width: 8, height: 8, borderRadius: 4 },
       actions: { flexDirection: "row" as const, alignItems: "center" as const },
+      actionSeparator: {
+        width: 1,
+        height: 14,
+        marginHorizontal: 3,
+        backgroundColor: theme.colors.border,
+      },
       button: { padding: compact ? 8 : 4, borderRadius: 6 },
+      tabToggleButton: {
+        paddingHorizontal: 10,
+        paddingVertical: 8,
+        borderRadius: 8,
+        alignItems: "center" as const,
+        justifyContent: "center" as const,
+      },
       empty: {
         flex: 1,
         minWidth: 0,
@@ -115,12 +146,14 @@ export function IconButton({
   title,
   theme,
   styles,
+  active,
   onPress,
 }: {
   icon: string;
   title: string;
   theme: Theme;
   styles: SlotStyles;
+  active?: boolean;
   onPress(): void;
 }) {
   return (
@@ -131,7 +164,11 @@ export function IconButton({
       style={styles.button}
       onPress={onPress}
     >
-      <Icon name={icon} size={15} color={theme.colors.foregroundMuted} />
+      <Icon
+        name={icon}
+        size={15}
+        color={active ? theme.colors.accent : theme.colors.foregroundMuted}
+      />
     </Pressable>
   );
 }
@@ -186,8 +223,11 @@ function useSummary(target: AgentTarget | null, fallbackHostId: string) {
 export const ConversationSlot = memo(function ConversationSlot({
   side,
   target,
+  orientation,
+  composerMode,
   compact,
   maximized,
+  layoutToggle,
   styles,
   theme,
   fallbackHostId,
@@ -196,8 +236,11 @@ export const ConversationSlot = memo(function ConversationSlot({
 }: {
   side: Side;
   target: AgentTarget;
+  orientation: SplitOrientation;
+  composerMode: ComposerMode;
   compact: boolean;
   maximized: boolean;
+  layoutToggle?: LayoutToggleControl | null;
   styles: SlotStyles;
   theme: Theme;
   fallbackHostId: string;
@@ -213,18 +256,20 @@ export const ConversationSlot = memo(function ConversationSlot({
     const frame = requestAnimationFrame(() => setChatReady(true));
     return () => cancelAnimationFrame(frame);
   }, [chatReady]);
-  const word = sideLabel(t, side);
+  const word = sideLabel(t, side, orientation);
   const place = [summary.project, summary.host].filter(Boolean).join(" · ");
-  const heading = compact ? place || summary.agentTitle || summary.title : summary.title;
-  const subtitle = compact
-    ? [summary.status, place ? summary.agentTitle : null].filter(Boolean).join(" · ")
-    : [summary.project, summary.host, summary.status, summary.agentTitle].filter(Boolean).join(" · ");
+  const heading = compact && orientation === "horizontal" ? place || summary.agentTitle || summary.title : summary.title;
+  const subtitle =
+    compact && orientation === "horizontal"
+      ? [summary.status, place ? summary.agentTitle : null].filter(Boolean).join(" · ")
+      : [summary.project, summary.host, summary.status, summary.agentTitle].filter(Boolean).join(" · ");
 
   const hostOffline = isHostOffline(summary.hostStatus);
   const missingSettled = useMissingSettled(
     !summary.agent && summary.hostStatus === "online",
     `${summary.effectiveHostId}:${target.agentId}`,
   );
+  const canMaximize = !compact || orientation === "vertical";
 
   return (
     <View style={styles.fill}>
@@ -255,6 +300,16 @@ export const ConversationSlot = memo(function ConversationSlot({
           ) : null}
         </View>
         <View style={styles.actions}>
+          {hasAgentChat && !hostOffline && !missingSettled ? (
+            <IconButton
+              icon={composerModeIcon(composerMode)}
+              title={composerModeTooltip(t, composerMode)}
+              theme={theme}
+              styles={styles}
+              active={composerMode !== "full"}
+              onPress={() => actions.onCycleComposer(side)}
+            />
+          ) : null}
           <IconButton
             icon="ListTree"
             title={t("slot.change", { side: word })}
@@ -276,7 +331,7 @@ export const ConversationSlot = memo(function ConversationSlot({
               }
             />
           ) : null}
-          {compact ? null : (
+          {canMaximize ? (
             <IconButton
               icon={maximized ? "Minimize2" : "Maximize2"}
               title={maximized ? t("slot.restore") : t("slot.maximize")}
@@ -284,7 +339,7 @@ export const ConversationSlot = memo(function ConversationSlot({
               styles={styles}
               onPress={() => actions.onToggleMaximize(side)}
             />
-          )}
+          ) : null}
           <IconButton
             icon="X"
             title={t("slot.clear", { side: word })}
@@ -292,6 +347,18 @@ export const ConversationSlot = memo(function ConversationSlot({
             styles={styles}
             onPress={() => actions.onClear(side)}
           />
+          {layoutToggle ? (
+            <>
+              <View style={styles.actionSeparator} />
+              <IconButton
+                icon={layoutToggle.icon}
+                title={layoutToggle.title}
+                theme={theme}
+                styles={styles}
+                onPress={layoutToggle.onPress}
+              />
+            </>
+          ) : null}
         </View>
       </View>
       <View style={styles.fill}>
@@ -322,7 +389,11 @@ export const ConversationSlot = memo(function ConversationSlot({
         ) : hasAgentChat ? (
           <Suspense fallback={<SlotLoading theme={theme} styles={styles} />}>
             {chatReady ? (
-              <AgentChat agentId={target.agentId} hostId={summary.effectiveHostId} />
+              <AgentChat
+                agentId={target.agentId}
+                hostId={summary.effectiveHostId}
+                composer={composerPropFor(composerMode)}
+              />
             ) : (
               <SlotLoading theme={theme} styles={styles} />
             )}
@@ -351,8 +422,10 @@ export const ConversationSlot = memo(function ConversationSlot({
 
 export const PickerSlot = memo(function PickerSlot({
   side,
+  orientation = "horizontal",
   subtitle,
   cancellable,
+  layoutToggle,
   marks,
   styles,
   theme,
@@ -361,8 +434,10 @@ export const PickerSlot = memo(function PickerSlot({
   onPick,
 }: {
   side: Side;
+  orientation?: SplitOrientation;
   subtitle?: string;
   cancellable: boolean;
+  layoutToggle?: LayoutToggleControl | null;
   marks: Record<string, string>;
   styles: SlotStyles;
   theme: Theme;
@@ -384,12 +459,26 @@ export const PickerSlot = memo(function PickerSlot({
             {t("picker.title")}
           </Text>
           <Text style={styles.subtitle} numberOfLines={1}>
-            {subtitle ?? t("picker.forSide", { side: sideLabel(t, side) })}
+            {subtitle ?? t("picker.forSide", { side: sideLabel(t, side, orientation) })}
           </Text>
         </View>
-        {cancellable ? (
-          <IconButton icon="X" title={t("common.cancel")} theme={theme} styles={styles} onPress={onCancel} />
-        ) : null}
+        <View style={styles.actions}>
+          {cancellable ? (
+            <IconButton icon="X" title={t("common.cancel")} theme={theme} styles={styles} onPress={onCancel} />
+          ) : null}
+          {layoutToggle ? (
+            <>
+              {cancellable ? <View style={styles.actionSeparator} /> : null}
+              <IconButton
+                icon={layoutToggle.icon}
+                title={layoutToggle.title}
+                theme={theme}
+                styles={styles}
+                onPress={layoutToggle.onPress}
+              />
+            </>
+          ) : null}
+        </View>
       </View>
       <Suspense fallback={<SlotLoading theme={theme} styles={styles} />}>
         <ConversationPicker
@@ -403,7 +492,7 @@ export const PickerSlot = memo(function PickerSlot({
   );
 });
 
-/** On a phone, one conversation at a time, with a tab for each side. */
+/** On a phone, one conversation at a time, with a tab for each side and a stacked-view toggle. */
 export function SideTabs({
   active,
   slots,
@@ -411,6 +500,7 @@ export function SideTabs({
   theme,
   styles,
   onSelect,
+  onToggleStacked,
 }: {
   active: Side;
   slots: Slots;
@@ -418,7 +508,10 @@ export function SideTabs({
   theme: Theme;
   styles: SlotStyles;
   onSelect(side: Side): void;
+  onToggleStacked(): void;
 }) {
+  const { t } = useSplitTranslation();
+  const stackTitle = t("slot.switchToStacked");
   return (
     <View style={styles.tabs} accessibilityRole="tablist">
       {SIDES.map((side) => (
@@ -433,6 +526,15 @@ export function SideTabs({
           onSelect={onSelect}
         />
       ))}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={stackTitle}
+        {...({ title: stackTitle } as object)}
+        style={styles.tabToggleButton}
+        onPress={onToggleStacked}
+      >
+        <Icon name="Rows2" size={16} color={theme.colors.foregroundMuted} />
+      </Pressable>
     </View>
   );
 }

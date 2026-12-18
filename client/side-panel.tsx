@@ -11,6 +11,9 @@ import { z } from "zod";
 import { useSplitTranslation } from "./i18n";
 import { ConversationPicker, type PickedConversation } from "./picker";
 import {
+  composerModeIcon,
+  composerModeShort,
+  composerModeTooltip,
   formatConversationLabels,
   isHostOffline,
   selectAgentDisplay,
@@ -22,6 +25,7 @@ import {
   useHostInfo,
   useMissingSettled,
 } from "./status";
+import { composerPropFor, nextComposerMode, type ComposerMode } from "./store";
 
 export const SIDE_PANEL_ID = "conversation";
 const AGENT_PANEL = "paseo/agent";
@@ -106,6 +110,7 @@ export function ConversationPanel({
   const workspaceLayout = useWorkspaceLayout(workspaceId);
   const [error, setError] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
+  const [composerMode, setComposerMode] = useState<ComposerMode>("full");
 
   const hostLabel = hostLabels.get(effectiveHostId) ?? effectiveHostId;
   const hostStatus = hostStatuses.get(effectiveHostId) ?? null;
@@ -144,6 +149,7 @@ export function ConversationPanel({
       barText: { flex: 1, minWidth: 0, color: theme.colors.foregroundMuted, fontSize: theme.fontSize?.sm ?? 12 },
       link: { flexDirection: "row" as const, alignItems: "center" as const, gap: 4, padding: 4 },
       linkText: { color: theme.colors.foreground, fontSize: theme.fontSize?.sm ?? 12 },
+      linkTextActive: { color: theme.colors.accent, fontSize: theme.fontSize?.sm ?? 12 },
       error: { color: theme.colors.statusDanger, fontSize: theme.fontSize?.sm ?? 12, padding: 12 },
       empty: {
         flex: 1,
@@ -233,6 +239,26 @@ export function ConversationPanel({
         <Text style={styles.barText} numberOfLines={1}>
           {barLabel}
         </Text>
+        {typeof AgentChat === "function" && !hostOffline && !missingSettled ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={composerModeTooltip(t, composerMode)}
+            {...({ title: composerModeTooltip(t, composerMode) } as object)}
+            style={styles.link}
+            onPress={() => setComposerMode((current) => nextComposerMode(current))}
+          >
+            <Icon
+              name={composerModeIcon(composerMode)}
+              size={13}
+              color={composerMode !== "full" ? theme.colors.accent : theme.colors.foregroundMuted}
+            />
+            {layout.compact ? null : (
+              <Text style={composerMode !== "full" ? styles.linkTextActive : styles.linkText}>
+                {composerModeShort(t, composerMode)}
+              </Text>
+            )}
+          </Pressable>
+        ) : null}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={t("panel.switchConversation")}
@@ -290,7 +316,11 @@ export function ConversationPanel({
               </View>
             }
           >
-            <AgentChat agentId={agentId} hostId={effectiveHostId} />
+            <AgentChat
+              agentId={agentId}
+              hostId={effectiveHostId}
+              composer={composerPropFor(composerMode)}
+            />
           </Suspense>
         ) : (
           <Text style={styles.error}>{t("slot.unsupported")}</Text>
