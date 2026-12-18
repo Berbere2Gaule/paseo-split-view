@@ -155,50 +155,31 @@ export function getPickerPrefs(): PickerPrefs {
   return currentPrefs;
 }
 
+/** Applies a partial change on top of the current state; unchanged parts keep their identity. */
+function patch(changes: Partial<SplitState>) {
+  update({ ...current, ...changes });
+}
+
 export function setSlots(slots: Slots) {
-  update({
-    left: normalizeTarget(slots.left),
-    right: normalizeTarget(slots.right),
-    ratio: currentRatio,
-    orientation: currentOrientation,
-    composer: currentComposer,
-    prefs: currentPrefs,
-  });
+  patch({ left: normalizeTarget(slots.left), right: normalizeTarget(slots.right) });
 }
 
 export function swapSlotsAndModes() {
-  update({
+  patch({
     left: currentSlots.right,
     right: currentSlots.left,
-    ratio: currentRatio,
-    orientation: currentOrientation,
     composer: { left: currentComposer.right, right: currentComposer.left },
-    prefs: currentPrefs,
   });
 }
 
 export function setRatio(ratio: number) {
   ratioChanged = true;
-  update({
-    left: currentSlots.left,
-    right: currentSlots.right,
-    ratio: clampRatio(ratio),
-    orientation: currentOrientation,
-    composer: currentComposer,
-    prefs: currentPrefs,
-  });
+  patch({ ratio: clampRatio(ratio) });
 }
 
 export function setOrientation(orientation: SplitOrientation) {
   orientationChanged = true;
-  update({
-    left: currentSlots.left,
-    right: currentSlots.right,
-    ratio: currentRatio,
-    orientation,
-    composer: currentComposer,
-    prefs: currentPrefs,
-  });
+  patch({ orientation });
 }
 
 export function toggleOrientation() {
@@ -207,30 +188,16 @@ export function toggleOrientation() {
 
 export function setComposerMode(side: Side, mode: ComposerMode) {
   composerChanged = true;
-  update({
-    left: currentSlots.left,
-    right: currentSlots.right,
-    ratio: currentRatio,
-    orientation: currentOrientation,
-    composer: { ...currentComposer, [side]: mode },
-    prefs: currentPrefs,
-  });
+  patch({ composer: { ...currentComposer, [side]: mode } });
 }
 
 export function cycleComposerMode(side: Side) {
   setComposerMode(side, nextComposerMode(currentComposer[side]));
 }
 
-export function setPickerPrefs(patch: Partial<PickerPrefs>) {
+export function setPickerPrefs(changes: Partial<PickerPrefs>) {
   prefsChanged = true;
-  update({
-    left: currentSlots.left,
-    right: currentSlots.right,
-    ratio: currentRatio,
-    orientation: currentOrientation,
-    composer: currentComposer,
-    prefs: { ...currentPrefs, ...patch },
-  });
+  patch({ prefs: { ...currentPrefs, ...changes } });
 }
 
 export function resetPickerPrefs() {

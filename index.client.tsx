@@ -88,9 +88,10 @@ export default function contribute(client: PluginClientContext) {
           send({ agentId: agent.id, hostId: agent.hostId }, side);
         },
       }),
+      // Not Mod+Shift+Arrow: Paseo uses it for pane focus (macOS) and text fields use it to select.
       client.addKeybinding({
         action: id,
-        combo: side === "left" ? "Mod+Shift+ArrowLeft" : "Mod+Shift+ArrowRight",
+        combo: side === "left" ? "Mod+Alt+ArrowLeft" : "Mod+Alt+ArrowRight",
       }),
       client.addCommandCenterItem({
         id: `cc-send-${side}`,
@@ -108,7 +109,8 @@ export default function contribute(client: PluginClientContext) {
       context: "global",
       run: openSplit,
     }),
-    client.addKeybinding({ action: "open", combo: "Mod+Shift+V" }),
+    // Not Mod+Shift+V: that is "paste as plain text" in the composer and paste in terminals.
+    client.addKeybinding({ action: "open", combo: "Mod+Shift+S" }),
     client.addCommandCenterItem({
       id: "cc-open",
       action: "open",

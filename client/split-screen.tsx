@@ -40,6 +40,8 @@ import {
 export const SCREEN_ID = "split";
 export const SCOPE = "split";
 
+const hiddenStyle = { display: "none" } as const;
+
 export function SplitScreen({ theme, layout, host, params, navigation }: PluginScreenProps) {
   const { t } = useSplitTranslation();
   const slots = useSplitSlots();
@@ -264,24 +266,6 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
     );
   };
 
-  if (compact && !isVertical) {
-    return (
-      <View style={layoutStyles.root} onLayout={onLayout}>
-        <LayoutPersistence />
-        <SideTabs
-          active={phoneSide}
-          slots={slots}
-          fallbackHostId={host.id}
-          theme={theme}
-          styles={slotStyles}
-          onSelect={setPhoneSide}
-          onToggleStacked={handleToggleOrientation}
-        />
-        <View style={slotStyles.fill}>{renderSide(phoneSide)}</View>
-      </View>
-    );
-  }
-
   // Both sides empty: one clean picker (zero duplicate list, zero extra button).
   if (bothEmpty) {
     const initialSide = picking ?? "left";
@@ -307,35 +291,52 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
     );
   }
 
-  if (maximized && slots[maximized]) {
-    return (
-      <View style={layoutStyles.root} onLayout={onLayout}>
-        <LayoutPersistence />
-        {renderSide(maximized)}
-      </View>
-    );
-  }
-
+  // Tabs (phone, side by side) and maximize show one side only. The tree below never changes
+  // shape: the other side is hidden, not unmounted, so a conversation keeps its scroll position
+  // and its unsent draft when the user maximizes, restores, switches tabs, or changes layout.
+  const tabs = compact && !isVertical;
+  const solo: Side | null = tabs ? phoneSide : maximized && slots[maximized] ? maximized : null;
   const axisSize = isVertical ? size.height : size.width;
   const ratio = clampForSize(rawRatio, axisSize, orientation);
   const canSwap =
+    solo === null &&
     slots.left !== null &&
     slots.right !== null &&
     picking === null &&
     size.width > 0 &&
     size.height > 0;
 
+  const renderPane = (side: Side, grow: number, showLayoutToggle: boolean) => {
+    const hidden = solo !== null && solo !== side;
+    // A hidden side keeps a live conversation only; it never runs a picker nobody can see.
+    const keep = !hidden || (slots[side] !== null && picking !== side);
+    return (
+      <View style={[layoutStyles.pane, { flexGrow: grow }, hidden ? hiddenStyle : null]}>
+        {keep ? renderSide(side, solo === null && showLayoutToggle) : null}
+      </View>
+    );
+  };
+
   return (
     <View style={layoutStyles.root} onLayout={onLayout}>
       <LayoutPersistence />
+      {tabs ? (
+        <SideTabs
+          active={phoneSide}
+          slots={slots}
+          fallbackHostId={host.id}
+          theme={theme}
+          styles={slotStyles}
+          onSelect={setPhoneSide}
+          onToggleStacked={handleToggleOrientation}
+        />
+      ) : null}
       <View style={isVertical ? layoutStyles.column : layoutStyles.row}>
-        <View style={[layoutStyles.pane, { flexGrow: ratio }]}>
-          {renderSide("left", isVertical)}
-        </View>
-        <Divider ratio={ratio} size={axisSize} orientation={orientation} theme={theme} />
-        <View style={[layoutStyles.pane, { flexGrow: 1 - ratio }]}>
-          {renderSide("right", !isVertical)}
-        </View>
+        {renderPane("left", ratio, isVertical)}
+        {solo === null ? (
+          <Divider ratio={ratio} size={axisSize} orientation={orientation} theme={theme} />
+        ) : null}
+        {renderPane("right", 1 - ratio, !isVertical)}
         {canSwap ? (
           <SwapButton
             ratio={ratio}
