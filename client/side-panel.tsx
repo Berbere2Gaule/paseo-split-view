@@ -11,11 +11,9 @@ import { z } from "zod";
 import { useSplitTranslation } from "./i18n";
 import { ConversationPicker, type PickedConversation } from "./picker";
 import {
-  composerModeIcon,
-  composerModeShort,
-  composerModeTooltip,
   formatConversationLabels,
   isHostOffline,
+  readOnlyToggleTitle,
   selectAgentDisplay,
   selectWorkspaceDisplay,
   statusText,
@@ -111,6 +109,7 @@ export function ConversationPanel({
   const [error, setError] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
   const [composerMode, setComposerMode] = useState<ComposerMode>("full");
+  const readOnly = composerMode === "watch";
 
   const hostLabel = hostLabels.get(effectiveHostId) ?? effectiveHostId;
   const hostStatus = hostStatuses.get(effectiveHostId) ?? null;
@@ -241,22 +240,21 @@ export function ConversationPanel({
         </Text>
         {typeof AgentChat === "function" && !hostOffline && !missingSettled ? (
           <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={composerModeTooltip(t, composerMode)}
-            {...({ title: composerModeTooltip(t, composerMode) } as object)}
+            accessibilityRole="switch"
+            accessibilityState={{ checked: readOnly }}
+            accessibilityLabel={readOnlyToggleTitle(t, composerMode)}
+            {...({ title: readOnlyToggleTitle(t, composerMode) } as object)}
             style={styles.link}
             onPress={() => setComposerMode((current) => nextComposerMode(current))}
           >
             <Icon
-              name={composerModeIcon(composerMode)}
+              name="Eye"
               size={13}
-              color={composerMode !== "full" ? theme.colors.accent : theme.colors.foregroundMuted}
+              color={readOnly ? theme.colors.accent : theme.colors.foregroundMuted}
             />
-            {layout.compact ? null : (
-              <Text style={composerMode !== "full" ? styles.linkTextActive : styles.linkText}>
-                {composerModeShort(t, composerMode)}
-              </Text>
-            )}
+            {readOnly && !layout.compact ? (
+              <Text style={styles.linkTextActive}>{t("slot.readOnly")}</Text>
+            ) : null}
           </Pressable>
         ) : null}
         <Pressable

@@ -284,6 +284,9 @@ const subscribeComposer = subscribeTo(composerListeners);
 const subscribePrefs = subscribeTo(prefsListeners);
 const subscribeIntent = subscribeTo(intentListeners);
 
+/** Calls `listener` whenever the layout switches between side by side and stacked. */
+export const onOrientationChange = subscribeOrientation;
+
 /** Subscribes only to left/right slots so dragging the divider never re-renders the sidebar. */
 export function useSplitSlots(): Slots {
   return useSyncExternalStore(subscribeSlots, getSlots, getSlots);

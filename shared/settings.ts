@@ -45,8 +45,9 @@ export const layoutSettings = defineSettings({
     rightHost: z.string().nullable().default(null),
     ratio: z.number().min(MIN_RATIO).max(MAX_RATIO).default(DEFAULT_RATIO),
     orientation: z.enum(ORIENTATION_VALUES).default(DEFAULT_ORIENTATION),
-    leftComposer: z.enum(COMPOSER_MODE_VALUES).default(DEFAULT_COMPOSER_MODE),
-    rightComposer: z.enum(COMPOSER_MODE_VALUES).default(DEFAULT_COMPOSER_MODE),
+    // .catch: a mode saved by an older version (such as "simple") falls back to the full composer.
+    leftComposer: z.enum(COMPOSER_MODE_VALUES).catch(DEFAULT_COMPOSER_MODE),
+    rightComposer: z.enum(COMPOSER_MODE_VALUES).catch(DEFAULT_COMPOSER_MODE),
     groupBy: z.enum(GROUP_BY_VALUES).default(DEFAULT_PICKER_PREFS.groupBy),
     sortBy: z.enum(SORT_BY_VALUES).default(DEFAULT_PICKER_PREFS.sortBy),
     showSubagents: z.boolean().default(DEFAULT_PICKER_PREFS.showSubagents),

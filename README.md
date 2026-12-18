@@ -21,8 +21,8 @@
 ## Features
 
 - **Cross-workspace & multi-device**: open any two live conversations across local computers, remote VPS instances, and other connected Paseo daemons, with clear offline and unavailable states.
-- **Side-by-side or stacked**: drag the divider to resize, double-click/double-tap (`Ctrl+Shift+0` / `Cmd+Shift+0`) for 50/50, swap both panes (`Ctrl+Shift+X` / `Cmd+Shift+X`), or toggle side-by-side ↔ stacked top & bottom (`Ctrl+Shift+L` / `Cmd+Shift+L`). On phones, switch freely between tabs and stacked split.
-- **Per-panel composer modes**: cycle each pane between **Full**, **Simple** (text box only), and **Watch** (read-only) to maximize reading space while monitoring a running agent.
+- **Side-by-side or stacked**: drag the divider to resize, double-click/double-tap (`Ctrl+Shift+0` / `Cmd+Shift+0`) for 50/50, swap both sides (`Ctrl+Shift+X` / `Cmd+Shift+X`) or toggle side-by-side ↔ stacked top & bottom (`Ctrl+Shift+L` / `Cmd+Shift+L`). On phones, switch freely between tabs and stacked split.
+- **Read-only per conversation**: hide a conversation's composer to give all the height to an agent you are only watching.
 - **Sidebar-aligned picker with filters**: instant search plus **Filter & display** modal (filter by device, project, or status; group by project or device; sort by activity or title; toggle subagents, previews, and timestamps).
 - **Native workspace split on desktop**: **Open a conversation beside…** (`Ctrl+Shift+O` / `Cmd+Shift+O`) opens a resizable Paseo split pane directly inside the active workspace.
 - **100% client-only & bilingual**: zero daemon subprocess, zero shell execution, zero external network calls. Automatically follows Paseo's English / French language setting.

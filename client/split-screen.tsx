@@ -3,7 +3,7 @@ import { useActionHandler, useActionScope } from "@getpaseo/plugin/client";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Text, View, type LayoutChangeEvent } from "react-native";
 import { DEFAULT_RATIO } from "../shared/settings";
-import { clampForSize, Divider, SwapButton } from "./divider";
+import { clampForSize, Divider, SeamControls, type SeamAction } from "./divider";
 import { useSplitTranslation } from "./i18n";
 import type { PickedConversation } from "./picker";
 import {
@@ -204,16 +204,14 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
     return result;
   }, [slots, host.id, isVertical, t]);
 
-  const renderSide = (side: Side, showLayoutToggle = false): ReactNode => {
+  const renderSide = (side: Side): ReactNode => {
     const target = slots[side];
-    const toggleControl = showLayoutToggle ? layoutToggle : null;
     if (picking === side) {
       return (
         <PickerSlot
           side={side}
           orientation={orientation}
           cancellable={target !== null}
-          layoutToggle={toggleControl}
           marks={marks}
           styles={slotStyles}
           theme={theme}
@@ -238,7 +236,6 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
           side={side}
           orientation={orientation}
           cancellable={false}
-          layoutToggle={toggleControl}
           marks={marks}
           styles={slotStyles}
           theme={theme}
@@ -256,7 +253,6 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
         composerMode={composerModes[side]}
         compact={compact}
         maximized={maximized === side}
-        layoutToggle={toggleControl}
         styles={slotStyles}
         theme={theme}
         fallbackHostId={host.id}
@@ -298,21 +294,28 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
   const solo: Side | null = tabs ? phoneSide : maximized && slots[maximized] ? maximized : null;
   const axisSize = isVertical ? size.height : size.width;
   const ratio = clampForSize(rawRatio, axisSize, orientation);
-  const canSwap =
-    solo === null &&
-    slots.left !== null &&
-    slots.right !== null &&
-    picking === null &&
-    size.width > 0 &&
-    size.height > 0;
+  // Controls for the split as a whole sit on the seam; each header only acts on its conversation.
+  const seamActions: SeamAction[] = [];
+  if (slots.left !== null && slots.right !== null && picking === null) {
+    seamActions.push({
+      icon: isVertical ? "ArrowUpDown" : "ArrowLeftRight",
+      title: t(isVertical ? "slot.swapVertical" : "slot.swap"),
+      onPress: swap,
+    });
+  }
+  seamActions.push(layoutToggle);
+  const showSeam = solo === null && size.width > 0 && size.height > 0;
 
-  const renderPane = (side: Side, grow: number, showLayoutToggle: boolean) => {
+  const renderPane = (side: Side, grow: number) => {
     const hidden = solo !== null && solo !== side;
     // A hidden side keeps a live conversation only; it never runs a picker nobody can see.
     const keep = !hidden || (slots[side] !== null && picking !== side);
+    // Alone, a pane must grow to 1: flex-grow below 1 would only hand it part of the free space.
     return (
-      <View style={[layoutStyles.pane, { flexGrow: grow }, hidden ? hiddenStyle : null]}>
-        {keep ? renderSide(side, solo === null && showLayoutToggle) : null}
+      <View
+        style={[layoutStyles.pane, { flexGrow: solo === side ? 1 : grow }, hidden ? hiddenStyle : null]}
+      >
+        {keep ? renderSide(side) : null}
       </View>
     );
   };
@@ -332,19 +335,19 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
         />
       ) : null}
       <View style={isVertical ? layoutStyles.column : layoutStyles.row}>
-        {renderPane("left", ratio, isVertical)}
+        {renderPane("left", ratio)}
         {solo === null ? (
           <Divider ratio={ratio} size={axisSize} orientation={orientation} theme={theme} />
         ) : null}
-        {renderPane("right", 1 - ratio, !isVertical)}
-        {canSwap ? (
-          <SwapButton
+        {renderPane("right", 1 - ratio)}
+        {showSeam ? (
+          <SeamControls
             ratio={ratio}
             width={size.width}
             height={size.height}
             orientation={orientation}
             theme={theme}
-            onSwap={swap}
+            actions={seamActions}
           />
         ) : null}
       </View>

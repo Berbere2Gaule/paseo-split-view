@@ -209,66 +209,83 @@ export function Divider({
   );
 }
 
-/** Circular swap button positioned cleanly on the seam between the two conversations. */
-export function SwapButton({
+export interface SeamAction {
+  readonly icon: string;
+  readonly title: string;
+  readonly onPress: () => void;
+}
+
+const SEAM_GAP = 2;
+const SEAM_PAD = 2;
+
+/**
+ * Controls for the split as a whole (swap the two sides, change the layout), centred on the seam
+ * between the conversations. Per-conversation controls live in each conversation's header.
+ */
+export function SeamControls({
   ratio,
   width,
   height,
   orientation = "horizontal",
   theme,
-  onSwap,
+  actions,
 }: {
   ratio: number;
   width: number;
   height: number;
   orientation?: SplitOrientation;
   theme: Theme;
-  onSwap(): void;
+  actions: readonly SeamAction[];
 }) {
-  const { t } = useSplitTranslation();
   const isVertical = orientation === "vertical";
-  const label = t("slot.swap");
 
-  const baseStyle = useMemo(
+  const styles = useMemo(
     () => ({
-      position: "absolute" as const,
-      width: SWAP_SIZE,
-      height: SWAP_SIZE,
-      borderRadius: SWAP_SIZE / 2,
-      alignItems: "center" as const,
-      justifyContent: "center" as const,
-      backgroundColor: theme.colors.surface1,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
-      zIndex: 10,
+      pill: {
+        position: "absolute" as const,
+        alignItems: "center" as const,
+        gap: SEAM_GAP,
+        padding: SEAM_PAD,
+        borderRadius: SWAP_SIZE / 2 + SEAM_PAD,
+        backgroundColor: theme.colors.surface1,
+        borderWidth: 1,
+        borderColor: theme.colors.border,
+        zIndex: 10,
+      },
+      button: {
+        width: SWAP_SIZE,
+        height: SWAP_SIZE,
+        borderRadius: SWAP_SIZE / 2,
+        alignItems: "center" as const,
+        justifyContent: "center" as const,
+      },
     }),
     [theme],
   );
 
+  if (actions.length === 0) return null;
+  const along = actions.length * SWAP_SIZE + (actions.length - 1) * SEAM_GAP + 2 * SEAM_PAD + 2;
+  const across = SWAP_SIZE + 2 * SEAM_PAD + 2;
+  const seam = Math.round(((isVertical ? height : width) - DIVIDER_WIDTH) * ratio + DIVIDER_WIDTH / 2);
   const posStyle = isVertical
-    ? {
-        top: Math.round((height - DIVIDER_WIDTH) * ratio + DIVIDER_WIDTH / 2 - SWAP_SIZE / 2),
-        right: 14,
-      }
-    : {
-        top: 11,
-        left: Math.round((width - DIVIDER_WIDTH) * ratio + DIVIDER_WIDTH / 2 - SWAP_SIZE / 2),
-      };
+    ? { flexDirection: "row" as const, top: seam - across / 2, left: Math.round(width / 2 - along / 2) }
+    : { flexDirection: "column" as const, left: seam - across / 2, top: Math.round(height / 2 - along / 2) };
 
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      {...({ title: label } as object)}
-      hitSlop={6}
-      style={[baseStyle, posStyle]}
-      onPress={onSwap}
-    >
-      <Icon
-        name={isVertical ? "ArrowUpDown" : "ArrowLeftRight"}
-        size={12}
-        color={theme.colors.foregroundMuted}
-      />
-    </Pressable>
+    <View style={[styles.pill, posStyle]}>
+      {actions.map((action) => (
+        <Pressable
+          key={action.icon + action.title}
+          accessibilityRole="button"
+          accessibilityLabel={action.title}
+          {...({ title: action.title } as object)}
+          hitSlop={4}
+          style={styles.button}
+          onPress={action.onPress}
+        >
+          <Icon name={action.icon} size={12} color={theme.colors.foregroundMuted} />
+        </Pressable>
+      ))}
+    </View>
   );
 }

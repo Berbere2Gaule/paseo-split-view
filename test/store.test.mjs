@@ -118,12 +118,10 @@ test("OVERVIEW docs follow Paseo registry rules (no install commands)", () => {
 test("composer mode helpers and orientation constants behave consistently", () => {
   assert.deepEqual([...ORIENTATION_VALUES], ["horizontal", "vertical"]);
   assert.equal(DEFAULT_ORIENTATION, "horizontal");
-  assert.deepEqual([...COMPOSER_MODE_VALUES], ["full", "simple", "watch"]);
-  assert.equal(nextComposerMode("full"), "simple");
-  assert.equal(nextComposerMode("simple"), "watch");
+  assert.deepEqual([...COMPOSER_MODE_VALUES], ["full", "watch"]);
+  assert.equal(nextComposerMode("full"), "watch");
   assert.equal(nextComposerMode("watch"), "full");
   assert.equal(composerPropFor("full"), undefined);
-  assert.deepEqual(composerPropFor("simple"), { controls: "none" });
   assert.equal(composerPropFor("watch"), false);
   assert.equal(sameComposerModes(DEFAULT_COMPOSER_MODES, { left: "full", right: "full" }), true);
   assert.equal(sameComposerModes(DEFAULT_COMPOSER_MODES, { left: "watch", right: "full" }), false);
@@ -150,3 +148,4 @@ test("manifest id, package name, icon, and media assets are valid and present", 
     }
   }
 });
+

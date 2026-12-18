@@ -6,10 +6,9 @@ import { ActivityIndicator, Platform, Pressable, Text, View } from "react-native
 import { useSplitTranslation } from "./i18n";
 import { ConversationPicker, type PickedConversation } from "./picker";
 import {
-  composerModeIcon,
-  composerModeTooltip,
   formatConversationLabels,
   isHostOffline,
+  readOnlyToggleTitle,
   selectAgentDisplay,
   selectWorkspaceDisplay,
   sideLabel,
@@ -99,10 +98,15 @@ export function useSlotStyles(theme: Theme, compact: boolean) {
         backgroundColor: theme.colors.border,
       },
       button: {
+        flexDirection: "row" as const,
+        alignItems: "center" as const,
+        gap: 4,
         paddingHorizontal: compact ? 6 : 4,
         paddingVertical: compact ? 8 : 4,
         borderRadius: 6,
       },
+      toggleOn: { paddingHorizontal: compact ? 6 : 6, backgroundColor: theme.colors.surface2 },
+      toggleOnText: { color: theme.colors.accent, fontSize: theme.fontSize?.sm ?? 12 },
       tabToggleButton: {
         paddingHorizontal: 10,
         paddingVertical: 8,
@@ -178,6 +182,39 @@ export function IconButton({
   );
 }
 
+/** Read-only switch: hides the composer of one conversation. Labelled while it is on. */
+function ReadOnlyToggle({
+  mode,
+  showLabel,
+  theme,
+  styles,
+  onPress,
+}: {
+  mode: ComposerMode;
+  showLabel: boolean;
+  theme: Theme;
+  styles: SlotStyles;
+  onPress(): void;
+}) {
+  const { t } = useSplitTranslation();
+  const on = mode === "watch";
+  const title = readOnlyToggleTitle(t, mode);
+  return (
+    <Pressable
+      accessibilityRole="switch"
+      accessibilityState={{ checked: on }}
+      accessibilityLabel={title}
+      {...({ title } as object)}
+      hitSlop={4}
+      style={[styles.button, on ? styles.toggleOn : null]}
+      onPress={onPress}
+    >
+      <Icon name="Eye" size={15} color={on ? theme.colors.accent : theme.colors.foregroundMuted} />
+      {on && showLabel ? <Text style={styles.toggleOnText}>{t("slot.readOnly")}</Text> : null}
+    </Pressable>
+  );
+}
+
 function PrimaryButton({ title, styles, onPress }: { title: string; styles: SlotStyles; onPress(): void }) {
   return (
     <Pressable accessibilityRole="button" style={styles.primary} onPress={onPress}>
@@ -232,7 +269,6 @@ export const ConversationSlot = memo(function ConversationSlot({
   composerMode,
   compact,
   maximized,
-  layoutToggle,
   styles,
   theme,
   fallbackHostId,
@@ -245,7 +281,6 @@ export const ConversationSlot = memo(function ConversationSlot({
   composerMode: ComposerMode;
   compact: boolean;
   maximized: boolean;
-  layoutToggle?: LayoutToggleControl | null;
   styles: SlotStyles;
   theme: Theme;
   fallbackHostId: string;
@@ -261,7 +296,6 @@ export const ConversationSlot = memo(function ConversationSlot({
     const frame = requestAnimationFrame(() => setChatReady(true));
     return () => cancelAnimationFrame(frame);
   }, [chatReady]);
-  const word = sideLabel(t, side, orientation);
   const place = [summary.project, summary.host].filter(Boolean).join(" · ");
   const heading = compact && orientation === "horizontal" ? place || summary.agentTitle || summary.title : summary.title;
   const subtitle =
@@ -284,7 +318,14 @@ export const ConversationSlot = memo(function ConversationSlot({
         ) : summary.tone === "idle" ? null : (
           <View style={[styles.dot, { backgroundColor: toneColor(theme, summary.tone) }]} />
         )}
-        <View style={styles.heading}>
+        {/* The title is the conversation switcher: press it to pick another conversation. */}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${t("slot.change")}: ${heading ?? ""}`}
+          {...({ title: t("slot.change") } as object)}
+          style={styles.heading}
+          onPress={() => actions.onPick(side)}
+        >
           <View style={styles.titleLine}>
             {hasProviderIcon && summary.agent ? (
               <ProviderIcon
@@ -297,31 +338,35 @@ export const ConversationSlot = memo(function ConversationSlot({
             <Text style={styles.title} numberOfLines={1}>
               {heading}
             </Text>
+            <Icon name="ChevronDown" size={13} color={theme.colors.foregroundMuted} />
           </View>
           {subtitle ? (
             <Text style={styles.subtitle} numberOfLines={1}>
               {subtitle}
             </Text>
           ) : null}
-        </View>
+        </Pressable>
         <View style={styles.actions}>
+          {/* How this conversation is shown. */}
           {hasAgentChat && !hostOffline && !missingSettled ? (
-            <IconButton
-              icon={composerModeIcon(composerMode)}
-              title={composerModeTooltip(t, composerMode)}
+            <ReadOnlyToggle
+              mode={composerMode}
+              showLabel={!compact}
               theme={theme}
               styles={styles}
-              active={composerMode !== "full"}
               onPress={() => actions.onCycleComposer(side)}
             />
           ) : null}
-          <IconButton
-            icon="ListTree"
-            title={t("slot.change", { side: word })}
-            theme={theme}
-            styles={styles}
-            onPress={() => actions.onPick(side)}
-          />
+          {canMaximize ? (
+            <IconButton
+              icon={maximized ? "Minimize2" : "Maximize2"}
+              title={maximized ? t("slot.restore") : t("slot.maximize")}
+              theme={theme}
+              styles={styles}
+              onPress={() => actions.onToggleMaximize(side)}
+            />
+          ) : null}
+          {/* Leave the split view: open the conversation where it lives, or remove it from here. */}
           {navigation && summary.agent && !hostOffline ? (
             <IconButton
               icon="SquareArrowOutUpRight"
@@ -336,34 +381,13 @@ export const ConversationSlot = memo(function ConversationSlot({
               }
             />
           ) : null}
-          {canMaximize ? (
-            <IconButton
-              icon={maximized ? "Minimize2" : "Maximize2"}
-              title={maximized ? t("slot.restore") : t("slot.maximize")}
-              theme={theme}
-              styles={styles}
-              onPress={() => actions.onToggleMaximize(side)}
-            />
-          ) : null}
           <IconButton
             icon="X"
-            title={t("slot.clear", { side: word })}
+            title={t("slot.clear")}
             theme={theme}
             styles={styles}
             onPress={() => actions.onClear(side)}
           />
-          {layoutToggle ? (
-            <>
-              <View style={styles.actionSeparator} />
-              <IconButton
-                icon={layoutToggle.icon}
-                title={layoutToggle.title}
-                theme={theme}
-                styles={styles}
-                onPress={layoutToggle.onPress}
-              />
-            </>
-          ) : null}
         </View>
       </View>
       <View style={styles.fill}>

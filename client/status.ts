@@ -165,22 +165,9 @@ export function sideLabelCapital(
   return t(side === "left" ? "common.leftCapital" : "common.rightCapital");
 }
 
-export function composerModeIcon(mode: ComposerMode): string {
-  if (mode === "watch") return "Eye";
-  if (mode === "simple") return "PenLine";
-  return "MessageSquare";
-}
-
-export function composerModeTooltip(t: Translate, mode: ComposerMode): string {
-  if (mode === "watch") return t("slot.composerWatch");
-  if (mode === "simple") return t("slot.composerSimple");
-  return t("slot.composerFull");
-}
-
-export function composerModeShort(t: Translate, mode: ComposerMode): string {
-  if (mode === "watch") return t("slot.composerWatchShort");
-  if (mode === "simple") return t("slot.composerSimpleShort");
-  return t("slot.composerFullShort");
+/** Tooltip of the read-only toggle: what it does now, from the current mode. */
+export function readOnlyToggleTitle(t: Translate, mode: ComposerMode): string {
+  return t(mode === "watch" ? "slot.readOnlyOff" : "slot.readOnlyOn");
 }
 
 export function toneOf(agent: StatusFields | null): Tone {

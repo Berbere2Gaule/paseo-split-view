@@ -12,7 +12,8 @@ export const ORIENTATION_VALUES = ["horizontal", "vertical"] as const;
 export type SplitOrientation = (typeof ORIENTATION_VALUES)[number];
 export const DEFAULT_ORIENTATION: SplitOrientation = "horizontal";
 
-export const COMPOSER_MODE_VALUES = ["full", "simple", "watch"] as const;
+/** "full" shows Paseo's normal composer; "watch" is read-only, with no composer at all. */
+export const COMPOSER_MODE_VALUES = ["full", "watch"] as const;
 export type ComposerMode = (typeof COMPOSER_MODE_VALUES)[number];
 export const DEFAULT_COMPOSER_MODE: ComposerMode = "full";
 
@@ -27,15 +28,11 @@ export const DEFAULT_COMPOSER_MODES: ComposerModes = {
 };
 
 export function nextComposerMode(mode: ComposerMode): ComposerMode {
-  if (mode === "full") return "simple";
-  if (mode === "simple") return "watch";
-  return "full";
+  return mode === "full" ? "watch" : "full";
 }
 
-export function composerPropFor(mode: ComposerMode): false | { controls: "none" } | undefined {
-  if (mode === "watch") return false;
-  if (mode === "simple") return { controls: "none" };
-  return undefined;
+export function composerPropFor(mode: ComposerMode): false | undefined {
+  return mode === "watch" ? false : undefined;
 }
 
 export function sameComposerModes(a: ComposerModes, b: ComposerModes): boolean {
