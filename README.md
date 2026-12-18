@@ -49,7 +49,7 @@ npm run typecheck
 npm test
 ```
 
-Store media are generated, not captured: `screenshots/build.py` renders the two illustrations, and the Remotion project in `video/` renders the demo videos and this README's GIF (`cd video && npm install && npm run render`).
+Store media are generated, not captured: the Remotion project in `video/` renders the screenshots, the demo videos and this README's GIF (`cd video && npm install && npm run render`).
 
 ## License
 

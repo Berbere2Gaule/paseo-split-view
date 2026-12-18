@@ -172,7 +172,8 @@ function SeamControls({
   );
 }
 
-export function Demo({ lang }: { lang: Lang }) {
+/** `still`: no cursor and no captions, for the store screenshots. */
+export function Demo({ lang, still = false }: { lang: Lang; still?: boolean }) {
   const frame = useCurrentFrame();
   const s = STRINGS[lang];
 
@@ -193,7 +194,6 @@ export function Demo({ lang }: { lang: Lang }) {
   const press = CLICKS.reduce((value, click) => (frame >= click && frame < click + 14 ? (frame - click) / 14 : value), 0);
   const cursorOpacity = 1 - tween(frame, [556, 570]);
 
-
   const paneBox = (rect: Rect, z: number, scale = 1) => ({
     position: "absolute" as const,
     left: rect.x,
@@ -210,7 +210,7 @@ export function Demo({ lang }: { lang: Lang }) {
 
   return (
     <AbsoluteFill style={{ background: "#101211", color: C.fg, fontFamily: FONT, fontSize: 13, WebkitFontSmoothing: "antialiased" }}>
-      {CAPTIONS.map(([from, to], i) => {
+      {still ? null : CAPTIONS.map(([from, to], i) => {
         const opacity = Math.min(tween(frame, [from, from + 8]), 1 - tween(frame, [to - 8, to]));
         return opacity > 0 ? <Caption key={i} text={s.captions[i]} opacity={opacity} /> : null;
       })}
@@ -265,7 +265,7 @@ export function Demo({ lang }: { lang: Lang }) {
           <SeamControls frame={frame} stacked={stacked} showSwap={frame >= T.rowSwap[1]} />
         ) : null}
 
-        <Cursor x={cursor.x} y={cursor.y} press={press} opacity={cursorOpacity} />
+        {still ? null : <Cursor x={cursor.x} y={cursor.y} press={press} opacity={cursorOpacity} />}
 
       </div>
       {/* 3. Outro */}
@@ -293,7 +293,7 @@ export function Demo({ lang }: { lang: Lang }) {
               gap: 16,
             }}
           >
-            <Img src={staticFile("icon.png")} style={{ width: 132, height: 132, borderRadius: 30 }} />
+            <Img src={staticFile("icon.png")} style={{ width: 132, height: 132 }} />
             <div style={{ fontSize: 40, fontWeight: 700, letterSpacing: -0.3 }}>{s.outroTitle}</div>
             <div style={{ fontSize: 20, color: C.muted }}>{s.outroSub}</div>
           </div>
