@@ -714,7 +714,7 @@ export const ConversationPicker = memo(function ConversationPicker({
           onPress={() => setFiltersOpen(true)}
         >
           <Icon
-            name="SlidersHorizontal"
+            name="Settings2"
             size={15}
             color={filterButtonHighlighted ? theme.colors.foreground : theme.colors.foregroundMuted}
           />

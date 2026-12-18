@@ -274,7 +274,7 @@ export const PickerFiltersModal = memo(function PickerFiltersModal({
       open={open}
       onOpenChange={onOpenChange}
       title={t("filter.modalTitle")}
-      icon={<Icon name="SlidersHorizontal" size={16} color={theme.colors.foreground} />}
+      icon={<Icon name="Settings2" size={16} color={theme.colors.foreground} />}
     >
       <Modal.Content>
         <Text style={styles.sectionTitle}>{t("filter.sectionFilters")}</Text>
