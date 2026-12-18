@@ -4,7 +4,8 @@
   "description": "Lightweight, client-only split view for two Paseo conversations across workspaces and devices — desktop, tablet, and mobile.",
   "icon": "assets/icon.png",
   "media": [
-    "assets/screenshot-en.png"
+    "assets/screenshot-en.png",
+    "assets/demo-en.mp4"
   ],
   "requirements": {
     "paseo": ">=0.21.5"
@@ -14,7 +15,8 @@
       "name": "Vue scindée",
       "description": "Vue scindée légère et 100 % client pour deux conversations Paseo multi-espaces et multi-appareils — ordinateur, tablette et mobile.",
       "media": [
-        "assets/screenshot-fr.png"
+        "assets/screenshot-fr.png",
+        "assets/demo-fr.mp4"
       ]
     }
   }

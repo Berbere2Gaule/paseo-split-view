@@ -15,7 +15,12 @@
 </p>
 
 <p align="center">
-  <img src="assets/screenshot-en.png" alt="Split view in Paseo" width="100%" />
+  <img src="docs/demo.gif" alt="Split view in Paseo: send a conversation, pick a second one, swap, read-only, stacked" width="100%" />
+</p>
+
+<p align="center">
+  <a href="assets/demo-en.mp4">Watch in HD (MP4)</a> ·
+  <a href="assets/screenshot-en.png">Screenshot</a>
 </p>
 
 ## Features
@@ -43,6 +48,8 @@ npm install
 npm run typecheck
 npm test
 ```
+
+Store media are generated, not captured: `screenshots/build.py` renders the two illustrations, and the Remotion project in `video/` renders the demo videos and this README's GIF (`cd video && npm install && npm run render`).
 
 ## License
 
