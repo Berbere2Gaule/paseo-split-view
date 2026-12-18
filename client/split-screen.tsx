@@ -14,7 +14,7 @@ import {
   type LayoutToggleControl,
   type SlotActions,
 } from "./slot-header";
-import { sideLabel } from "./status";
+import { freeSideText } from "./status";
 import {
   clearPendingIntent,
   cycleComposerMode,
@@ -28,6 +28,7 @@ import {
   targetKey,
   toggleOrientation,
   useComposerModes,
+  useLayoutLoaded,
   usePendingIntent,
   useSplitOrientation,
   useSplitRatio,
@@ -53,6 +54,19 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
   const [maximized, setMaximized] = useState<Side | null>(null);
   const [phoneSide, setPhoneSide] = useState<Side>("left");
   const [size, setSize] = useState({ width: 0, height: 0 });
+  // Which stored side the first pane shows. Swapping flips this and reverses the flex direction,
+  // so each pane keeps its conversation: Paseo rebuilds an AgentChat whose agentId changes,
+  // which made both sides flash white on every swap.
+  const [flipped, setFlipped] = useState(false);
+  // Until the saved layout is applied, an empty split view is only "not loaded yet": showing the
+  // first-conversation picker then would flash it before the saved conversations appear.
+  const layoutLoaded = useLayoutLoaded();
+  const [waitedForLayout, setWaitedForLayout] = useState(false);
+  useEffect(() => {
+    if (layoutLoaded) return;
+    const timer = setTimeout(() => setWaitedForLayout(true), 800);
+    return () => clearTimeout(timer);
+  }, [layoutLoaded]);
   const compact = layout.compact;
   const isVertical = orientation === "vertical";
   const slotStyles = useSlotStyles(theme, compact);
@@ -61,7 +75,14 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
     () => ({
       root: { flex: 1, minWidth: 0, minHeight: 0, backgroundColor: theme.colors.surface0 },
       row: { flex: 1, flexDirection: "row" as const, minWidth: 0, minHeight: 0 },
+      rowReverse: { flex: 1, flexDirection: "row-reverse" as const, minWidth: 0, minHeight: 0 },
       column: { flex: 1, flexDirection: "column" as const, minWidth: 0, minHeight: 0 },
+      columnReverse: {
+        flex: 1,
+        flexDirection: "column-reverse" as const,
+        minWidth: 0,
+        minHeight: 0,
+      },
       pane: { flexBasis: 0, minWidth: 0, minHeight: 0 },
       centeredPicker: {
         flex: 1,
@@ -134,6 +155,7 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
 
   const swap = useCallback(() => {
     swapSlotsAndModes();
+    setFlipped((value) => !value);
     setMaximized((side) => (side ? other(side) : null));
     setPhoneSide((side) => other(side));
   }, []);
@@ -190,6 +212,10 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
   }, []);
 
   const bothEmpty = slots.left === null && slots.right === null;
+  // Nothing is mounted while both sides are empty: start over in the natural pane order.
+  useEffect(() => {
+    if (bothEmpty) setFlipped(false);
+  }, [bothEmpty]);
 
   const marks = useMemo(() => {
     const result: Record<string, string> = {};
@@ -226,7 +252,7 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
         return (
           <View style={slotStyles.empty}>
             <Text style={slotStyles.emptyText}>
-              {t("slot.availableSide", { side: sideLabel(t, side, orientation) })}
+              {freeSideText(t, side, orientation)}
             </Text>
           </View>
         );
@@ -261,6 +287,14 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
       />
     );
   };
+
+  if (bothEmpty && !layoutLoaded && !waitedForLayout) {
+    return (
+      <View style={layoutStyles.root} onLayout={onLayout}>
+        <LayoutPersistence />
+      </View>
+    );
+  }
 
   // Both sides empty: one clean picker (zero duplicate list, zero extra button).
   if (bothEmpty) {
@@ -306,7 +340,8 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
   seamActions.push(layoutToggle);
   const showSeam = solo === null && size.width > 0 && size.height > 0;
 
-  const renderPane = (side: Side, grow: number) => {
+  const renderPane = (side: Side) => {
+    const grow = side === "left" ? ratio : 1 - ratio;
     const hidden = solo !== null && solo !== side;
     // A hidden side keeps a live conversation only; it never runs a picker nobody can see.
     const keep = !hidden || (slots[side] !== null && picking !== side);
@@ -334,12 +369,22 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
           onToggleStacked={handleToggleOrientation}
         />
       ) : null}
-      <View style={isVertical ? layoutStyles.column : layoutStyles.row}>
-        {renderPane("left", ratio)}
+      <View
+        style={
+          isVertical
+            ? flipped
+              ? layoutStyles.columnReverse
+              : layoutStyles.column
+            : flipped
+              ? layoutStyles.rowReverse
+              : layoutStyles.row
+        }
+      >
+        {renderPane(flipped ? "right" : "left")}
         {solo === null ? (
           <Divider ratio={ratio} size={axisSize} orientation={orientation} theme={theme} />
         ) : null}
-        {renderPane("right", 1 - ratio)}
+        {renderPane(flipped ? "left" : "right")}
         {showSeam ? (
           <SeamControls
             ratio={ratio}

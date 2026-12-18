@@ -21,6 +21,7 @@ import {
   placementOrientation,
   placementSide,
   sameComposerModes,
+  sidePlacement,
   samePickerPrefs,
   sameTarget,
   targetHostId,
@@ -164,4 +165,10 @@ test("placements map to a stored side and a layout", () => {
       ["right", "vertical"],
     ],
   );
+  for (const placement of PLACEMENTS) {
+    assert.equal(
+      sidePlacement(placementSide(placement), placementOrientation(placement)),
+      placement,
+    );
+  }
 });

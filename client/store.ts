@@ -36,6 +36,7 @@ export {
   samePickerPrefs,
   sameTarget,
   SIDES,
+  sidePlacement,
   targetHostId,
   targetKey,
   withAgent,
@@ -90,6 +91,7 @@ const orientationListeners = new Set<() => void>();
 const composerListeners = new Set<() => void>();
 const prefsListeners = new Set<() => void>();
 const intentListeners = new Set<() => void>();
+const loadedListeners = new Set<() => void>();
 
 function notify(set: Set<() => void>) {
   for (const listener of set) listener();
@@ -269,6 +271,18 @@ function hydrate(saved: LayoutSettings) {
     composer: composerChanged ? currentComposer : composerFromSettings(saved),
     prefs: prefsChanged ? currentPrefs : prefsFromSettings(saved),
   });
+  notify(loadedListeners);
+}
+
+/** For a saved layout that cannot be read: the session's own layout may be saved from now on. */
+function giveUpHydration() {
+  if (hydrated) return;
+  hydrated = true;
+  notify(loadedListeners);
+}
+
+function isLayoutLoaded(): boolean {
+  return hydrated;
 }
 
 function subscribeTo(set: Set<() => void>) {
@@ -287,6 +301,7 @@ const subscribeOrientation = subscribeTo(orientationListeners);
 const subscribeComposer = subscribeTo(composerListeners);
 const subscribePrefs = subscribeTo(prefsListeners);
 const subscribeIntent = subscribeTo(intentListeners);
+const subscribeLoaded = subscribeTo(loadedListeners);
 
 /** Subscribes only to left/right slots so dragging the divider never re-renders the sidebar. */
 export function useSplitSlots(): Slots {
@@ -311,6 +326,11 @@ export function useComposerModes(): ComposerModes {
 /** Subscribes only to picker display preferences. */
 export function usePickerPrefs(): PickerPrefs {
   return useSyncExternalStore(subscribePrefs, getPickerPrefs, getPickerPrefs);
+}
+
+/** True once the saved layout has been applied (or could not be read). */
+export function useLayoutLoaded(): boolean {
+  return useSyncExternalStore(subscribeLoaded, isLayoutLoaded, isLayoutLoaded);
 }
 
 /** Subscribes to one-shot focus/pick intents dispatched from header buttons or actions. */
@@ -358,6 +378,7 @@ export function resetStore() {
   composerListeners.clear();
   prefsListeners.clear();
   intentListeners.clear();
+  loadedListeners.clear();
 }
 
 function matchesSaved(saved: LayoutSettings, state: SplitState): boolean {
@@ -460,7 +481,7 @@ function useLayoutPersistence() {
       writerRef.current?.scheduleSave();
     } else if (settings.status === "error" || settings.status === "invalid") {
       // A document that failed to load must not block the session's own layout from being saved.
-      hydrated = true;
+      giveUpHydration();
     }
   }, [settings]);
 }

@@ -2,18 +2,18 @@ import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { useWorkspace } from "@getpaseo/plugin/client";
 import { AgentChat, Icon, ProviderIcon } from "@getpaseo/plugin/client/ui";
 import { memo, Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Platform, Pressable, Text, View } from "react-native";
+import { Platform, Pressable, Text, View } from "react-native";
 import { useSplitTranslation } from "./i18n";
 import { ConversationPicker, type PickedConversation } from "./picker";
 import {
   formatConversationLabels,
   isHostOffline,
+  pickerForText,
   readOnlyToggleTitle,
   selectAgentDisplay,
   selectWorkspaceDisplay,
-  sideLabel,
-  sideLabelCapital,
   statusText,
+  tabLabel,
   toneColor,
   toneOf,
   useAgentByTarget,
@@ -223,12 +223,12 @@ function PrimaryButton({ title, styles, onPress }: { title: string; styles: Slot
   );
 }
 
-function SlotLoading({ theme, styles }: { theme: Theme; styles: SlotStyles }) {
-  return (
-    <View style={styles.empty}>
-      <ActivityIndicator size="small" color={theme.colors.foregroundMuted} />
-    </View>
-  );
+/**
+ * Holds the place of a chat that is about to mount. Deliberately blank: AgentChat shows Paseo's own
+ * loading state, and a second spinner just before it read as a flicker.
+ */
+function SlotLoading({ styles }: { theme?: Theme; styles: SlotStyles }) {
+  return <View style={styles.fill} />;
 }
 
 /** Sidebar-aligned summary for a conversation target, plus host online/offline status. */
@@ -488,7 +488,7 @@ export const PickerSlot = memo(function PickerSlot({
             {t("picker.title")}
           </Text>
           <Text style={styles.subtitle} numberOfLines={1}>
-            {subtitle ?? t("picker.forSide", { side: sideLabel(t, side, orientation) })}
+            {subtitle ?? pickerForText(t, side, orientation)}
           </Text>
         </View>
         <View style={styles.actions}>
@@ -587,7 +587,7 @@ function SideTab({
 }) {
   const { t } = useSplitTranslation();
   const summary = useSummary(target, fallbackHostId);
-  const sideCap = sideLabelCapital(t, side);
+  const sideCap = tabLabel(t, side);
   const label = summary.title ?? t("slot.emptyTab", { side: sideCap });
   const hostOffline = target !== null && isHostOffline(summary.hostStatus);
 

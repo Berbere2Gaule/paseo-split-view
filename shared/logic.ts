@@ -73,6 +73,12 @@ export function placementOrientation(placement: Placement): SplitOrientation {
   return placement === "left" || placement === "right" ? "horizontal" : "vertical";
 }
 
+/** Where a stored side shows on screen in a layout: the inverse of the two functions above. */
+export function sidePlacement(side: Side, orientation: SplitOrientation): Placement {
+  if (orientation === "vertical") return side === "left" ? "top" : "bottom";
+  return side;
+}
+
 export interface AgentTarget {
   agentId: string;
   /** Host (serverId) owning this agent. Null/undefined falls back to the plugin's host. */

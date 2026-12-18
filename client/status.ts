@@ -3,7 +3,7 @@ import type { AgentRef, PluginHostProps, PluginHostSummary } from "@getpaseo/plu
 import { useAgent, useAgents, useHosts } from "@getpaseo/plugin/client";
 import { useEffect, useMemo, useState } from "react";
 import type { Translate } from "./i18n";
-import type { ComposerMode, Side, SplitOrientation } from "./store";
+import { sidePlacement, type ComposerMode, type Side, type SplitOrientation } from "./store";
 
 type Theme = PluginHostProps["theme"];
 
@@ -145,23 +145,30 @@ export function formatConversationLabels(input: {
   return { primary, project, host, agentTitle };
 }
 
-export function sideLabel(
-  t: Translate,
-  side: Side,
-  orientation: SplitOrientation = "horizontal",
-): string {
-  if (orientation === "vertical") return t(side === "left" ? "common.top" : "common.bottom");
-  return t(side === "left" ? "common.left" : "common.right");
+/** Picker subtitle for a side, as a whole sentence so each language can get its grammar right. */
+export function pickerForText(t: Translate, side: Side, orientation: SplitOrientation): string {
+  const key = {
+    left: "picker.forLeft",
+    right: "picker.forRight",
+    top: "picker.forTop",
+    bottom: "picker.forBottom",
+  } as const;
+  return t(key[sidePlacement(side, orientation)]);
 }
 
-export function sideLabelCapital(
-  t: Translate,
-  side: Side,
-  orientation: SplitOrientation = "horizontal",
-): string {
-  if (orientation === "vertical") {
-    return t(side === "left" ? "common.topCapital" : "common.bottomCapital");
-  }
+/** Placeholder of an empty side while the other side is choosing a conversation. */
+export function freeSideText(t: Translate, side: Side, orientation: SplitOrientation): string {
+  const key = {
+    left: "slot.freeLeft",
+    right: "slot.freeRight",
+    top: "slot.freeTop",
+    bottom: "slot.freeBottom",
+  } as const;
+  return t(key[sidePlacement(side, orientation)]);
+}
+
+/** Tab label on a phone (tabs only exist side by side). */
+export function tabLabel(t: Translate, side: Side): string {
   return t(side === "left" ? "common.leftCapital" : "common.rightCapital");
 }
 
