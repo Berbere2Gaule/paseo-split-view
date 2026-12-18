@@ -29,6 +29,9 @@ export {
   nextComposerMode,
   normalizeTarget,
   other,
+  PLACEMENTS,
+  placementOrientation,
+  placementSide,
   sameComposerModes,
   samePickerPrefs,
   sameTarget,
@@ -39,6 +42,7 @@ export {
   type AgentTarget,
   type ComposerMode,
   type ComposerModes,
+  type Placement,
   type Side,
   type Slots,
   type SplitOrientation,
@@ -283,9 +287,6 @@ const subscribeOrientation = subscribeTo(orientationListeners);
 const subscribeComposer = subscribeTo(composerListeners);
 const subscribePrefs = subscribeTo(prefsListeners);
 const subscribeIntent = subscribeTo(intentListeners);
-
-/** Calls `listener` whenever the layout switches between side by side and stacked. */
-export const onOrientationChange = subscribeOrientation;
 
 /** Subscribes only to left/right slots so dragging the divider never re-renders the sidebar. */
 export function useSplitSlots(): Slots {

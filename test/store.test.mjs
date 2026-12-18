@@ -17,6 +17,9 @@ import {
   normalizeTarget,
   ORIENTATION_VALUES,
   other,
+  PLACEMENTS,
+  placementOrientation,
+  placementSide,
   sameComposerModes,
   samePickerPrefs,
   sameTarget,
@@ -149,3 +152,16 @@ test("manifest id, package name, icon, and media assets are valid and present", 
   }
 });
 
+
+test("placements map to a stored side and a layout", () => {
+  assert.deepEqual([...PLACEMENTS], ["left", "right", "top", "bottom"]);
+  assert.deepEqual(
+    PLACEMENTS.map((placement) => [placementSide(placement), placementOrientation(placement)]),
+    [
+      ["left", "horizontal"],
+      ["right", "horizontal"],
+      ["left", "vertical"],
+      ["right", "vertical"],
+    ],
+  );
+});

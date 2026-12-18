@@ -22,9 +22,10 @@
 
 - **Cross-workspace & multi-device**: open any two live conversations across local computers, remote VPS instances, and other connected Paseo daemons, with clear offline and unavailable states.
 - **Side-by-side or stacked**: drag the divider to resize, double-click/double-tap (`Ctrl+Shift+0` / `Cmd+Shift+0`) for 50/50, swap both sides (`Ctrl+Shift+X` / `Cmd+Shift+X`) or toggle side-by-side ↔ stacked top & bottom (`Ctrl+Shift+L` / `Cmd+Shift+L`). On phones, switch freely between tabs and stacked split.
+- **Send from any workspace**: the workspace header menu sends the conversation on screen to the left, right, top, or bottom (`Ctrl+Alt+Arrow` / `Cmd+Option+Arrow`); top / bottom stack the split view.
 - **Read-only per conversation**: hide a conversation's composer to give all the height to an agent you are only watching.
 - **Sidebar-aligned picker with filters**: instant search plus **Filter & display** modal (filter by device, project, or status; group by project or device; sort by activity or title; toggle subagents, previews, and timestamps).
-- **Native workspace split on desktop**: **Open a conversation beside…** (`Ctrl+Shift+O` / `Cmd+Shift+O`) opens a resizable Paseo split pane directly inside the active workspace.
+- **A pane in the workspace on desktop**: **Show another conversation in this workspace…** (`Ctrl+Shift+O` / `Cmd+Shift+O`) opens a conversation from any workspace or device as a resizable Paseo pane, beside your files and terminals.
 - **100% client-only & bilingual**: zero daemon subprocess, zero shell execution, zero external network calls. Automatically follows Paseo's English / French language setting.
 
 ## Install

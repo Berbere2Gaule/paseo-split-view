@@ -58,6 +58,21 @@ export const DEFAULT_PICKER_PREFS: PickerPrefs = {
 export type Side = "left" | "right";
 export const SIDES: readonly Side[] = ["left", "right"];
 
+/**
+ * Where a conversation can be sent. Stored sides stay "left" / "right" (first / second); a
+ * placement also picks the layout, so "top" is the first side of a stacked split view.
+ */
+export type Placement = "left" | "right" | "top" | "bottom";
+export const PLACEMENTS: readonly Placement[] = ["left", "right", "top", "bottom"];
+
+export function placementSide(placement: Placement): Side {
+  return placement === "left" || placement === "top" ? "left" : "right";
+}
+
+export function placementOrientation(placement: Placement): SplitOrientation {
+  return placement === "left" || placement === "right" ? "horizontal" : "vertical";
+}
+
 export interface AgentTarget {
   agentId: string;
   /** Host (serverId) owning this agent. Null/undefined falls back to the plugin's host. */

@@ -7,12 +7,12 @@ import type {
 import { Platform } from "react-native";
 import { messages } from "./i18n";
 import { openBeside, SIDE_PANEL_ID } from "./side-panel";
-import { getOrientation, onOrientationChange, type AgentTarget, type Side } from "./store";
+import { PLACEMENT_UI } from "./placement";
+import type { AgentTarget, Placement } from "./store";
 
 export interface HeaderButtonsHandlers {
-  send(target: AgentTarget, side: Side): void;
-  pickFor(side: Side): void;
-  openBesideInSplit(target: AgentTarget | null): void;
+  send(target: AgentTarget, placement: Placement): void;
+  pickFor(placement: Placement): void;
 }
 
 const supportsNativeSplits = Platform.OS === "web";
@@ -50,7 +50,6 @@ export function focusedTarget(
  */
 export function registerHeaderButtons(client: PluginClientContext, handlers: HeaderButtonsHandlers) {
   const buttons = new Map<string, PluginButtonRegistration<PluginText>>();
-  const menus = new Map<string, () => PluginButtonMenuEntry<PluginText>[]>();
   const hostIds = new Map<string, string>();
   let defaultHostId: string | null = null;
   let hasSyncedWorkspaces = false;
@@ -62,7 +61,6 @@ export function registerHeaderButtons(client: PluginClientContext, handlers: Hea
       reg.remove();
       buttons.delete(workspaceId);
     }
-    menus.delete(workspaceId);
     hostIds.delete(workspaceId);
   };
 
@@ -72,47 +70,43 @@ export function registerHeaderButtons(client: PluginClientContext, handlers: Hea
     if (buttons.has(workspaceId)) return;
     const current = () =>
       focusedTarget(client, workspaceId, hostIds.get(workspaceId) ?? defaultHostId ?? undefined);
-    const place = (side: Side) => () => {
+    const place = (placement: Placement) => () => {
       const target = current();
-      if (target) handlers.send(target, side);
-      else handlers.pickFor(side);
+      if (target) handlers.send(target, placement);
+      else handlers.pickFor(placement);
     };
+    const sendItem = (placement: Placement): PluginButtonMenuEntry<PluginText> => ({
+      kind: "item",
+      id: placement,
+      title: messages.message(PLACEMENT_UI[placement].menu),
+      icon: PLACEMENT_UI[placement].icon,
+      behavior: { kind: "action", onPress: place(placement) },
+    });
 
-    // The send items follow the split view's layout: left / right, or top / bottom when stacked.
-    const menu = (): PluginButtonMenuEntry<PluginText>[] => {
-      const stacked = getOrientation() === "vertical";
-      return [
+    // The four placements first, whatever the current layout: top / bottom stacks the split view
+    // and left / right puts it side by side, on every device. Desktop/web adds the native pane.
+    const items: PluginButtonMenuEntry<PluginText>[] = [
+      sendItem("left"),
+      sendItem("right"),
+      { kind: "separator", id: "stacked-divider" },
+      sendItem("top"),
+      sendItem("bottom"),
+    ];
+    if (supportsNativeSplits) {
+      items.push(
+        { kind: "separator", id: "pane-divider" },
         {
           kind: "item",
           id: "beside",
           title: messages.message("menu.openBeside"),
-          icon: supportsNativeSplits ? "PanelRightOpen" : "Columns2",
+          icon: "PanelRightOpen",
           behavior: {
             kind: "action",
-            onPress: () => {
-              if (supportsNativeSplits) openBeside(client.workspaceLayout(workspaceId));
-              else handlers.openBesideInSplit(current());
-            },
+            onPress: () => openBeside(client.workspaceLayout(workspaceId)),
           },
         },
-        { kind: "separator", id: "beside-divider" },
-        {
-          kind: "item",
-          id: "left",
-          title: messages.message(stacked ? "menu.sendTop" : "menu.sendLeft"),
-          icon: stacked ? "PanelTop" : "PanelLeft",
-          behavior: { kind: "action", onPress: place("left") },
-        },
-        {
-          kind: "item",
-          id: "right",
-          title: messages.message(stacked ? "menu.sendBottom" : "menu.sendRight"),
-          icon: stacked ? "PanelBottom" : "PanelRight",
-          behavior: { kind: "action", onPress: place("right") },
-        },
-      ];
-    };
-    menus.set(workspaceId, menu);
+      );
+    }
 
     buttons.set(
       workspaceId,
@@ -123,7 +117,7 @@ export function registerHeaderButtons(client: PluginClientContext, handlers: Hea
           title: messages.message("common.splitView"),
           icon: "Columns2",
           label: messages.message("common.splitView"),
-          behavior: { kind: "menu", items: menu() },
+          behavior: { kind: "menu", items },
         },
       }),
     );
@@ -181,23 +175,14 @@ export function registerHeaderButtons(client: PluginClientContext, handlers: Hea
     // Older SDKs have no workspace events: the sidebar row keeps the list in step.
   }
 
-  const stopOrientation = onOrientationChange(() => {
-    for (const [workspaceId, button] of buttons) {
-      const menu = menus.get(workspaceId);
-      if (menu) button.update({ behavior: { kind: "menu", items: menu() } });
-    }
-  });
-
   return {
     ensure,
     sync,
     dispose() {
       disposed = true;
       unsubscribe();
-      stopOrientation();
       for (const button of buttons.values()) button.remove();
       buttons.clear();
-      menus.clear();
       hostIds.clear();
     },
   };

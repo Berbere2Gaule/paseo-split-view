@@ -4,21 +4,25 @@ import { useWorkspaces } from "@getpaseo/plugin/client";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
 import { useCallback, useEffect, useMemo } from "react";
 import { Platform, View } from "react-native";
-import { focusedTarget, registerHeaderButtons } from "./client/header-buttons";
+import { registerHeaderButtons } from "./client/header-buttons";
 import { messages, useSplitTranslation } from "./client/i18n";
+import { PLACEMENT_UI } from "./client/placement";
 import { ConversationPanel, openBeside, SIDE_PANEL_ID, sidePanelIdentity, sidePanelParams } from "./client/side-panel";
 import { SCOPE, SCREEN_ID, SplitScreen } from "./client/split-screen";
 import { useAgentByTarget } from "./client/status";
 import {
-  getSlots,
   LayoutPersistence,
   placeAgent,
+  PLACEMENTS,
+  placementOrientation,
+  placementSide,
   requestSplitIntent,
   resetStore,
+  setOrientation,
   targetHostId,
   useSplitSlots,
   type AgentTarget,
-  type Side,
+  type Placement,
 } from "./client/store";
 
 const supportsNativeSplits = Platform.OS === "web";
@@ -27,7 +31,10 @@ const selectRequiresAttention = (agent: PluginAgentSnapshot) => agent.requiresAt
 export default function contribute(client: PluginClientContext) {
   const cleanups: Array<() => void> = [];
 
-  const send = (target: AgentTarget, side: Side) => {
+  // A placement also sets the layout: top / bottom stacks the split view, left / right does not.
+  const send = (target: AgentTarget, placement: Placement) => {
+    const side = placementSide(placement);
+    setOrientation(placementOrientation(placement));
     placeAgent(target, side);
     requestSplitIntent(side, false);
     client.openScreen({ screenId: SCREEN_ID });
@@ -35,23 +42,11 @@ export default function contribute(client: PluginClientContext) {
   const openSplit = () => {
     client.openScreen({ screenId: SCREEN_ID });
   };
-  const pickFor = (side: Side) => {
-    requestSplitIntent(side, true);
+  const pickFor = (placement: Placement) => {
+    setOrientation(placementOrientation(placement));
+    requestSplitIntent(placementSide(placement), true);
     client.openScreen({ screenId: SCREEN_ID });
   };
-  const openBesideInSplit = (target: AgentTarget | null) => {
-    if (target) {
-      placeAgent(target, "left");
-      requestSplitIntent("right", true);
-      client.openScreen({ screenId: SCREEN_ID });
-    } else {
-      const slots = getSlots();
-      const pickSide: Side = slots.left ? "right" : "left";
-      requestSplitIntent(pickSide, true);
-      client.openScreen({ screenId: SCREEN_ID });
-    }
-  };
-
   cleanups.push(
     client.addScreen({
       id: SCREEN_ID,
@@ -60,8 +55,9 @@ export default function contribute(client: PluginClientContext) {
     }),
   );
 
-  // Desktop/web supports native workspace pane splits; on touch devices splits collapse into tabs,
-  // so we keep Paseo's native "+" tab menu uncluttered and route "beside" to the Split Screen.
+  // Desktop/web only: a conversation from any workspace or device, as a pane of this workspace,
+  // beside its files and terminals. Touch devices collapse panes into tabs, and there the four
+  // "send to" placements of the Split view already cover it.
   if (supportsNativeSplits) {
     cleanups.push(
       client.addWorkspacePanel({
@@ -72,31 +68,46 @@ export default function contribute(client: PluginClientContext) {
         identity: sidePanelIdentity,
         Component: ConversationPanel,
       }),
+      client.addAction({
+        id: "beside",
+        title: messages.message("actions.beside"),
+        icon: "PanelRightOpen",
+        context: "workspace",
+        run({ workspaceLayout }) {
+          openBeside(workspaceLayout);
+        },
+      }),
+      client.addKeybinding({ action: "beside", combo: "Mod+Shift+O" }),
+      client.addCommandCenterItem({
+        id: "cc-beside",
+        action: "beside",
+        keywords: ["split", "pane", "beside", "scinder", "volet", "à côté"],
+      }),
     );
   }
 
-  // Send the conversation on screen to one side of the split view.
-  for (const side of ["left", "right"] as const) {
-    const id = `send.${side}`;
+  // Send the conversation on screen to one side of the split view (ids send.left, send.right, …).
+  for (const placement of PLACEMENTS) {
+    const id = `send.${placement}`;
+    const ui = PLACEMENT_UI[placement];
     cleanups.push(
       client.addAction({
         id,
-        title: messages.message(side === "left" ? "actions.sendLeft" : "actions.sendRight"),
-        icon: side === "left" ? "PanelLeft" : "PanelRight",
+        title: messages.message(ui.action),
+        icon: ui.icon,
         context: "agent",
         run({ agent }) {
-          send({ agentId: agent.id, hostId: agent.hostId }, side);
+          send({ agentId: agent.id, hostId: agent.hostId }, placement);
         },
       }),
-      // Not Mod+Shift+Arrow: Paseo uses it for pane focus (macOS) and text fields use it to select.
-      client.addKeybinding({
-        action: id,
-        combo: side === "left" ? "Mod+Alt+ArrowLeft" : "Mod+Alt+ArrowRight",
-      }),
+      client.addKeybinding({ action: id, combo: ui.combo }),
       client.addCommandCenterItem({
-        id: `cc-send-${side}`,
+        id: `cc-send-${placement}`,
         action: id,
-        keywords: ["split", "side by side", "scinder", "côte à côte"],
+        keywords:
+          placement === "left" || placement === "right"
+            ? ["split", "side by side", "scinder", "côte à côte"]
+            : ["split", "stack", "top", "bottom", "scinder", "empiler", "haut", "bas"],
       }),
     );
   }
@@ -115,26 +126,6 @@ export default function contribute(client: PluginClientContext) {
       id: "cc-open",
       action: "open",
       keywords: ["split", "side by side", "scinder", "côte à côte"],
-    }),
-
-    client.addAction({
-      id: "beside",
-      title: messages.message("actions.beside"),
-      icon: "PanelRightOpen",
-      context: "workspace",
-      run({ workspace, workspaceLayout }) {
-        if (supportsNativeSplits) {
-          openBeside(workspaceLayout);
-        } else {
-          openBesideInSplit(focusedTarget(client, workspace.id, workspace.hostId));
-        }
-      },
-    }),
-    client.addKeybinding({ action: "beside", combo: "Mod+Shift+O" }),
-    client.addCommandCenterItem({
-      id: "cc-beside",
-      action: "beside",
-      keywords: ["split", "side by side", "pane", "scinder", "côte à côte"],
     }),
 
     // Handled by the split view while it is on screen.
@@ -175,7 +166,7 @@ export default function contribute(client: PluginClientContext) {
     }),
   );
 
-  const headerButtons = registerHeaderButtons(client, { send, pickFor, openBesideInSplit });
+  const headerButtons = registerHeaderButtons(client, { send, pickFor });
   cleanups.push(headerButtons.dispose);
 
   function SplitItem({ currentScreen, openScreen, theme, host }: PluginSidebarItemProps) {
