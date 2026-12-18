@@ -98,7 +98,11 @@ export function useSlotStyles(theme: Theme, compact: boolean) {
         marginHorizontal: 3,
         backgroundColor: theme.colors.border,
       },
-      button: { padding: compact ? 8 : 4, borderRadius: 6 },
+      button: {
+        paddingHorizontal: compact ? 6 : 4,
+        paddingVertical: compact ? 8 : 4,
+        borderRadius: 6,
+      },
       tabToggleButton: {
         paddingHorizontal: 10,
         paddingVertical: 8,
@@ -161,6 +165,7 @@ export function IconButton({
       accessibilityRole="button"
       accessibilityLabel={title}
       {...({ title } as object)}
+      hitSlop={4}
       style={styles.button}
       onPress={onPress}
     >
@@ -269,7 +274,7 @@ export const ConversationSlot = memo(function ConversationSlot({
     !summary.agent && summary.hostStatus === "online",
     `${summary.effectiveHostId}:${target.agentId}`,
   );
-  const canMaximize = !compact || orientation === "vertical";
+  const canMaximize = !compact;
 
   return (
     <View style={styles.fill}>
