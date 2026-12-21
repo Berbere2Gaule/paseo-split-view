@@ -9,6 +9,7 @@
 </p>
 
 <p align="center">
+  <a href="https://paseo.sh/plugins/berbere2gaule/split-view">Paseo Store</a> ·
   <a href="OVERVIEW.md">Store overview (EN)</a> ·
   <a href="OVERVIEW.fr.md">Présentation (FR)</a> ·
   <a href="LICENSE">MIT License</a>
@@ -36,6 +37,8 @@
 ## Install
 
 Requires **Paseo 0.21.5 or newer**.
+
+Install **Split view** from the [Paseo Plugin Store](https://paseo.sh/plugins/berbere2gaule/split-view), or via CLI:
 
 ```bash
 paseo plugin add github:Berbere2Gaule/paseo-split-view
