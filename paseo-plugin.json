@@ -18,6 +18,30 @@
         "assets/screenshot-fr.png",
         "assets/demo-fr.mp4"
       ]
+    },
+    "es": {
+      "name": "Vista dividida",
+      "description": "Vista dividida ligera y 100 % cliente para dos conversaciones de Paseo entre espacios de trabajo y dispositivos — escritorio, tablet y móvil."
+    },
+    "pt-BR": {
+      "name": "Tela dividida",
+      "description": "Tela dividida leve e 100% cliente para duas conversas do Paseo entre workspaces e dispositivos — computador, tablet e celular."
+    },
+    "zh-CN": {
+      "name": "分屏视图",
+      "description": "轻量、纯客户端的分屏视图，支持在桌面端、平板和手机上跨工作区与设备同时查看两个 Paseo 对话。"
+    },
+    "ja": {
+      "name": "分割ビュー",
+      "description": "ワークスペースやデバイスをまたいで2つの Paseo 会話を同時に扱える、軽量なクライアント専用分割ビュー（デスクトップ・タブレット・モバイル対応）。"
+    },
+    "ko": {
+      "name": "분할 보기",
+      "description": "데스크톱, 태블릿, 모바일에서 워크스페이스와 기기를 넘나들며 두 개의 Paseo 대화를 나란히 볼 수 있는 가벼운 클라이언트 전용 분할 보기."
+    },
+    "ru": {
+      "name": "Разделённый вид",
+      "description": "Лёгкий клиентский режим разделённого экрана для двух диалогов Paseo из разных рабочих пространств и устройств — на ПК, планшете и смартфоне."
     }
   }
 }

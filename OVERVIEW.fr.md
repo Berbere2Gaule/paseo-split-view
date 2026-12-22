@@ -24,7 +24,7 @@ Le plugin ajoute un écran dédié **Vue scindée** en haut de la barre latéral
 
 - Nécessite **Paseo 0.21.5 ou plus récent** sur le daemon et sur les applications clientes (testé avec Paseo 0.22+).
 - Compatible ordinateur (Windows, macOS, Linux), web, iOS et Android.
-- Disponible en anglais et en français (suit la langue configurée dans Paseo).
+- Disponible en anglais, français, espagnol, portugais brésilien, chinois simplifié, japonais, coréen et russe (suit la langue configurée dans Paseo).
 - Les raccourcis clavier sont personnalisables dans **Paramètres → Raccourcis**.
 
 ## Données, confidentialité et limites

@@ -24,7 +24,7 @@ The plugin adds a dedicated **Split view** screen at the top of the sidebar and 
 
 - Requires **Paseo 0.21.5 or newer** on both the daemon and client apps (tested with Paseo 0.22+).
 - Supported on desktop (Windows, macOS, Linux), web, iOS, and Android.
-- Available in English and French (follows the Paseo app language setting).
+- Available in English, French, Spanish, Brazilian Portuguese, Simplified Chinese, Japanese, Korean, and Russian (follows the Paseo app language setting).
 - Keyboard shortcuts can be customized in **Settings → Shortcuts**.
 
 ## Data, privacy, and limits

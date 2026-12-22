@@ -56,6 +56,26 @@ import {
   withAgent,
 } from "../shared/logic.ts";
 
+import { en } from "../client/locales/en.ts";
+import { es } from "../client/locales/es.ts";
+import { fr } from "../client/locales/fr.ts";
+import { ja } from "../client/locales/ja.ts";
+import { ko } from "../client/locales/ko.ts";
+import { ptBR } from "../client/locales/pt-BR.ts";
+import { ru } from "../client/locales/ru.ts";
+import { zhCN } from "../client/locales/zh-CN.ts";
+
+const ALL_LOCALES = {
+  en,
+  fr,
+  es,
+  "pt-BR": ptBR,
+  "zh-CN": zhCN,
+  ja,
+  ko,
+  ru,
+};
+
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 test("normalizeTarget trims ids and rejects empty or oversized ids", () => {
@@ -127,22 +147,60 @@ test("targetKey, targetHostId, other, and samePickerPrefs behave consistently", 
   );
 });
 
-test("i18n EN and FR maintain exact key parity", () => {
-  const source = fs.readFileSync(path.join(rootDir, "client", "i18n.ts"), "utf8");
-  const [enBlock, frBlock] = source.split("    fr: {");
-  assert.ok(enBlock && frBlock, "Both en and fr blocks must exist in client/i18n.ts");
-  const extractKeys = (block) =>
-    [...block.matchAll(/^\s{8}([a-zA-Z0-9_]+):/gm)].map((match) => match[1]);
-  const enKeys = extractKeys(enBlock);
-  const frKeys = extractKeys(frBlock);
-  assert.deepEqual(enKeys, frKeys);
-  assert.ok(enKeys.length >= 80);
+test("all locales maintain exact key parity, placeholders, and canonical tags", () => {
+  const flatten = (tree) => {
+    const out = new Map();
+    for (const [section, entries] of Object.entries(tree)) {
+      for (const [key, value] of Object.entries(entries)) {
+        out.set(`${section}.${key}`, value);
+      }
+    }
+    return out;
+  };
+  const placeholders = (text) =>
+    [...text.matchAll(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g)].map((m) => m[1]).sort();
+
+  const enFlat = flatten(ALL_LOCALES.en);
+  const enKeys = [...enFlat.keys()];
+  assert.ok(enKeys.length >= 150);
+
+  for (const [locale, tree] of Object.entries(ALL_LOCALES)) {
+    assert.equal(
+      Intl.getCanonicalLocales(locale)[0],
+      locale,
+      `Locale tag must be canonical: ${locale}`,
+    );
+    const flat = flatten(tree);
+    assert.deepEqual([...flat.keys()], enKeys, `Key mismatch in locale ${locale}`);
+    for (const [key, value] of flat.entries()) {
+      assert.equal(typeof value, "string", `${locale}:${key} must be a string`);
+      assert.ok(value.trim().length > 0, `${locale}:${key} must not be empty`);
+      assert.deepEqual(
+        placeholders(value),
+        placeholders(enFlat.get(key)),
+        `Placeholder mismatch in ${locale}:${key}`,
+      );
+    }
+  }
 });
 
-test("OVERVIEW docs follow Paseo registry rules (no install commands)", () => {
-  for (const name of ["OVERVIEW.md", "OVERVIEW.fr.md"]) {
-    const content = fs.readFileSync(path.join(rootDir, name), "utf8");
-    assert.doesNotMatch(content, /\b(paseo plugin add|npm install|npm i)\b/i, `${name} contains forbidden install command`);
+test("OVERVIEW docs exist for every locale and follow Paseo registry rules", () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, "paseo-plugin.json"), "utf8"));
+  for (const locale of Object.keys(ALL_LOCALES)) {
+    const name = locale === "en" ? "OVERVIEW.md" : `OVERVIEW.${locale}.md`;
+    const filePath = path.join(rootDir, name);
+    assert.ok(fs.existsSync(filePath), `Missing ${name}`);
+    const content = fs.readFileSync(filePath, "utf8");
+    assert.doesNotMatch(
+      content,
+      /\b(paseo plugin add|npm install|npm i)\b/i,
+      `${name} contains forbidden install command`,
+    );
+    if (locale !== "en") {
+      const entry = manifest.translations?.[locale];
+      assert.ok(entry?.name?.trim(), `Missing manifest.translations.${locale}.name`);
+      assert.ok(entry?.description?.trim(), `Missing manifest.translations.${locale}.description`);
+    }
   }
 });
 

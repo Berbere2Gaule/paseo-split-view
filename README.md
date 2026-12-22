@@ -36,7 +36,7 @@
 - **Pinned & recent pairs**: pin up to 3 recurring pairs and switch to any pinned or recent pair from the empty view, the picker bookmark button, or the **⋯** menu without closing open chats.
 - **Sidebar-aligned picker with filters & fast creation**: instant search, **Filter & display** modal (device, project, provider, status; group by project or device; sort by activity or title), and **+** to create a new conversation by project folder with provider and collapsible model selection.
 - **A pane in the workspace on desktop**: **Show another conversation in this workspace…** opens a conversation from any workspace or device as a resizable Paseo pane, beside your files and terminals.
-- **100% client-only & bilingual**: zero daemon subprocess, zero shell execution, zero external network calls. Automatically follows Paseo's English / French language setting.
+- **100% client-only & multilingual**: zero daemon subprocess, zero shell execution, zero external network calls. Automatically follows Paseo's language setting (EN, FR, ES, PT-BR, ZH-CN, JA, KO, RU).
 
 ## Install
 
