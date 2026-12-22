@@ -27,10 +27,12 @@
 ## Features
 
 - **Cross-workspace & multi-device**: open any two live conversations across local computers, remote VPS instances, and other connected Paseo daemons, with clear offline and unavailable states.
-- **Side-by-side or stacked**: drag the divider to resize, double-click/double-tap (`Ctrl+Shift+0` / `Cmd+Shift+0`) for 50/50, swap both sides (`Ctrl+Shift+X` / `Cmd+Shift+X`) or toggle side-by-side ↔ stacked top & bottom (`Ctrl+Shift+L` / `Cmd+Shift+L`). On phones, switch freely between tabs and stacked split.
-- **Send from any workspace**: the workspace header menu sends the conversation on screen to the left, right, top, or bottom (`Ctrl+Alt+Arrow` / `Cmd+Option+Arrow`); top / bottom stack the split view.
-- **Read-only per conversation**: hide a conversation's composer to give all the height to an agent you are only watching.
-- **Sidebar-aligned picker with filters**: instant search plus **Filter & display** modal (filter by device, project, or status; group by project or device; sort by activity or title; toggle subagents, previews, and timestamps).
+- **Compare with… & explicit placement**: anchor the current conversation from the workspace header menu or Command Center and pick a second one (cancelling restores your previous pair untouched), or send directly to the left, right, top, or bottom (`Ctrl+Alt+Arrow` / `Cmd+Option+Arrow`).
+- **Linked conversations (parent ↔ subagents)**: compact header badge surfacing active subagents, parent links, and background processes, with one-tap opening in the opposite pane.
+- **Side-by-side or stacked**: drag the divider to resize (independent ratios saved per orientation), double-click/double-tap (`Ctrl+Shift+0` / `Cmd+Shift+0`) for 50/50, or use the centered divider pill to swap both sides (`Ctrl+Shift+X` / `Cmd+Shift+X`) and toggle side-by-side ↔ stacked (`Ctrl+Shift+L` / `Cmd+Shift+L`). On phones, switch freely between tabs and stacked split.
+- **Watch mode per conversation**: hide a conversation's composer (`Ctrl+Shift+1` / `Ctrl+Shift+2`) while keeping permission prompts interactive and preserving unread attention alerts and drafts.
+- **Forward the last reply across panes**: from a conversation's **⋯** menu, preview and edit the agent's latest reply, insert it into the other pane's draft, send it queued across hosts, or copy it.
+- **Sidebar-aligned picker with filters, creation & recent pairs**: instant search, one-tap recent pairs, **Filter & display** modal (device, project, provider, status; group by project or device; sort by activity or title), and **+** to create a new conversation by project folder with provider & model selection.
 - **A pane in the workspace on desktop**: **Show another conversation in this workspace…** (`Ctrl+Shift+O` / `Cmd+Shift+O`) opens a conversation from any workspace or device as a resizable Paseo pane, beside your files and terminals.
 - **100% client-only & bilingual**: zero daemon subprocess, zero shell execution, zero external network calls. Automatically follows Paseo's English / French language setting.
 

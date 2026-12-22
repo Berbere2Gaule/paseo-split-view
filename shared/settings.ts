@@ -6,53 +6,134 @@ import {
   DEFAULT_ORIENTATION,
   DEFAULT_PICKER_PREFS,
   DEFAULT_RATIO,
-  GROUP_BY_VALUES,
+  LEGACY_GROUP_BY_VALUES,
   MAX_RATIO,
+  MAX_RECENT_PAIRS,
   MIN_RATIO,
+  normalizeSavedGroupBy,
   ORIENTATION_VALUES,
   SORT_BY_VALUES,
 } from "./logic";
 
 export {
+  assignAgent,
+  buildProjectLabels,
+  clampRatio,
+  clampRatioForSize,
+  commitCompareSession,
   COMPOSER_MODE_VALUES,
+  composerPropFor,
+  computeConversationLabels,
   DEFAULT_COMPOSER_MODE,
   DEFAULT_COMPOSER_MODES,
   DEFAULT_ORIENTATION,
   DEFAULT_PICKER_PREFS,
   DEFAULT_RATIO,
+  DEFAULT_RATIOS,
+  effectiveComposerProp,
+  extractLastAssistantMessage,
+  fold,
+  formatProviderName,
   GROUP_BY_VALUES,
+  LEGACY_GROUP_BY_VALUES,
   MAX_RATIO,
+  MAX_RECENT_PAIRS,
+  mergeHydratedLayout,
   MIN_RATIO,
+  normalizeSavedGroupBy,
   ORIENTATION_VALUES,
+  recordRecentPair,
+  resolveSelectableProviders,
+  samePairMembers,
+  sameRatios,
+  sameRecentPair,
+  sameRecentPairs,
   SORT_BY_VALUES,
+  startCompareSession,
+  type CompareSession,
   type ComposerMode,
   type ComposerModes,
+  type ConversationLabelInput,
+  type ConversationLabels,
   type GroupBy,
+  type HydratableLayout,
+  type HydrationDirtyFlags,
+  type PairWithModes,
   type PickerPrefs,
+  type ProjectGroupEntry,
+  type ProjectOption,
+  type ProviderModelChoice,
+  type RawProviderEntry,
+  type RecentPair,
+  type ResolvedModel,
+  type ResolvedProvider,
   type SortBy,
   type SplitOrientation,
+  type SplitRatios,
+  type TimelineEntryLike,
 } from "./logic";
 
-/** The split view as this device last left it: conversations, split ratio, layout, and picker prefs. */
+/**
+ * The split view as this device last left it: conversations, split ratios, layout, and picker prefs.
+ * Recoverable preferences use `.catch` so a single out-of-range or legacy value never invalidates
+ * the entire saved layout document.
+ */
 export const layoutSettings = defineSettings({
   id: "layout",
   scope: "device",
   version: 1,
   schema: z.object({
-    left: z.string().nullable().default(null),
-    leftHost: z.string().nullable().default(null),
-    right: z.string().nullable().default(null),
-    rightHost: z.string().nullable().default(null),
-    ratio: z.number().min(MIN_RATIO).max(MAX_RATIO).default(DEFAULT_RATIO),
-    orientation: z.enum(ORIENTATION_VALUES).default(DEFAULT_ORIENTATION),
+    left: z.string().nullable().catch(null).default(null),
+    leftHost: z.string().nullable().catch(null).default(null),
+    right: z.string().nullable().catch(null).default(null),
+    rightHost: z.string().nullable().catch(null).default(null),
+    ratio: z.number().min(MIN_RATIO).max(MAX_RATIO).catch(DEFAULT_RATIO).default(DEFAULT_RATIO),
+    verticalRatio: z
+      .number()
+      .min(MIN_RATIO)
+      .max(MAX_RATIO)
+      .catch(DEFAULT_RATIO)
+      .default(DEFAULT_RATIO),
+    orientation: z.enum(ORIENTATION_VALUES).catch(DEFAULT_ORIENTATION).default(DEFAULT_ORIENTATION),
     // .catch: a mode saved by an older version (such as "simple") falls back to the full composer.
-    leftComposer: z.enum(COMPOSER_MODE_VALUES).catch(DEFAULT_COMPOSER_MODE),
-    rightComposer: z.enum(COMPOSER_MODE_VALUES).catch(DEFAULT_COMPOSER_MODE),
-    groupBy: z.enum(GROUP_BY_VALUES).default(DEFAULT_PICKER_PREFS.groupBy),
-    sortBy: z.enum(SORT_BY_VALUES).default(DEFAULT_PICKER_PREFS.sortBy),
-    showSubagents: z.boolean().default(DEFAULT_PICKER_PREFS.showSubagents),
-    showPreview: z.boolean().default(DEFAULT_PICKER_PREFS.showPreview),
-    showTimestamps: z.boolean().default(DEFAULT_PICKER_PREFS.showTimestamps),
+    leftComposer: z
+      .enum(COMPOSER_MODE_VALUES)
+      .catch(DEFAULT_COMPOSER_MODE)
+      .default(DEFAULT_COMPOSER_MODE),
+    rightComposer: z
+      .enum(COMPOSER_MODE_VALUES)
+      .catch(DEFAULT_COMPOSER_MODE)
+      .default(DEFAULT_COMPOSER_MODE),
+    groupBy: z
+      .enum(LEGACY_GROUP_BY_VALUES)
+      .transform(normalizeSavedGroupBy)
+      .catch(DEFAULT_PICKER_PREFS.groupBy)
+      .default(DEFAULT_PICKER_PREFS.groupBy),
+    sortBy: z.enum(SORT_BY_VALUES).catch(DEFAULT_PICKER_PREFS.sortBy).default(DEFAULT_PICKER_PREFS.sortBy),
+    showSubagents: z
+      .boolean()
+      .catch(DEFAULT_PICKER_PREFS.showSubagents)
+      .default(DEFAULT_PICKER_PREFS.showSubagents),
+    showPreview: z
+      .boolean()
+      .catch(DEFAULT_PICKER_PREFS.showPreview)
+      .default(DEFAULT_PICKER_PREFS.showPreview),
+    showTimestamps: z
+      .boolean()
+      .catch(DEFAULT_PICKER_PREFS.showTimestamps)
+      .default(DEFAULT_PICKER_PREFS.showTimestamps),
+    recentPairs: z
+      .array(
+        z.object({
+          left: z.string(),
+          leftHost: z.string().nullable().catch(null).default(null),
+          right: z.string(),
+          rightHost: z.string().nullable().catch(null).default(null),
+        }),
+      )
+      .max(MAX_RECENT_PAIRS)
+      .catch([])
+      .default([]),
   }),
 });
 

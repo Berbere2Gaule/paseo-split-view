@@ -1,11 +1,12 @@
 import type { PluginHostProps, PluginHostSummary } from "@getpaseo/plugin/client";
-import { Icon, Modal } from "@getpaseo/plugin/client/ui";
-import { memo, useMemo } from "react";
+import { Icon, Modal, ProviderIcon } from "@getpaseo/plugin/client/ui";
+import { memo, useMemo, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import {
   DEFAULT_PICKER_PREFS,
   type GroupBy,
   type PickerPrefs,
+  type ProjectOption,
   type SortBy,
 } from "../shared/settings";
 import type { Translate } from "./i18n";
@@ -19,31 +20,47 @@ export type StatusFilter = "all" | "active" | "attention";
 export interface PickerFilterState {
   hostId: string | null;
   project: string | null;
+  provider: string | null;
   status: StatusFilter;
+}
+
+export interface ProviderFilterOption {
+  readonly id: string;
+  readonly label: string;
+  readonly hostId?: string;
 }
 
 export const DEFAULT_FILTER_STATE: PickerFilterState = {
   hostId: null,
   project: null,
+  provider: null,
   status: "all",
 };
+
+export function countSessionFilters(
+  filters: PickerFilterState,
+  multiHost: boolean,
+): number {
+  let count = 0;
+  if (multiHost && filters.hostId) count++;
+  if (filters.project) count++;
+  if (filters.provider) count++;
+  if (filters.status !== "all") count++;
+  return count;
+}
 
 export function countActiveFilters(
   filters: PickerFilterState,
   prefs: PickerPrefs,
   multiHost: boolean,
 ): number {
-  let count = 0;
-  if (multiHost && filters.hostId) count++;
-  if (filters.project) count++;
-  if (filters.status !== "all") count++;
+  let count = countSessionFilters(filters, multiHost);
   if (!prefs.showSubagents) count++;
   return count;
 }
 
 export function normalizeGroupBy(groupBy: GroupBy, multiHost: boolean): GroupBy {
   if (groupBy === "host" && !multiHost) return "none";
-  if (groupBy === "workspace") return "project";
   return groupBy;
 }
 
@@ -53,11 +70,13 @@ export function hasCustomDisplay(prefs: PickerPrefs, multiHost: boolean): boolea
 }
 
 const hasModal = typeof Modal === "function";
+const hasProviderIcon = typeof ProviderIcon === "function";
 
 function Pill({
   label,
   active,
   dotColor,
+  icon,
   theme,
   onPress,
   accessibilityLabel,
@@ -65,6 +84,7 @@ function Pill({
   label: string;
   active: boolean;
   dotColor?: string;
+  icon?: ReactNode;
   theme: Theme;
   onPress(): void;
   accessibilityLabel?: string;
@@ -85,18 +105,18 @@ function Pill({
         borderWidth: 1,
         borderColor: active ? theme.colors.accent : theme.colors.border,
         backgroundColor: active ? theme.colors.surface2 : theme.colors.surface0,
-        maxWidth: 220,
+        maxWidth: "100%",
       }}
     >
       {dotColor ? (
         <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: dotColor }} />
       ) : null}
+      {icon ?? null}
       <Text
-        numberOfLines={1}
         style={{
           color: active ? theme.colors.foreground : theme.colors.foregroundMuted,
           fontSize: theme.fontSize?.sm ?? 13,
-          fontWeight: active ? "600" : "400",
+          flexShrink: 1,
         }}
       >
         {label}
@@ -170,11 +190,13 @@ export const PickerFiltersModal = memo(function PickerFiltersModal({
   hosts,
   multiHost,
   projects,
+  providers,
   filters,
   prefs,
   onChangeFilters,
   onChangePrefs,
-  onReset,
+  onClearFilters,
+  onResetDisplay,
 }: {
   open: boolean;
   onOpenChange(open: boolean): void;
@@ -182,27 +204,25 @@ export const PickerFiltersModal = memo(function PickerFiltersModal({
   t: Translate;
   hosts: readonly PluginHostSummary[];
   multiHost: boolean;
-  projects: readonly string[];
+  projects: readonly ProjectOption[];
+  providers: readonly ProviderFilterOption[];
   filters: PickerFilterState;
   prefs: PickerPrefs;
   onChangeFilters(next: PickerFilterState): void;
   onChangePrefs(patch: Partial<PickerPrefs>): void;
-  onReset(): void;
+  onClearFilters(): void;
+  onResetDisplay(): void;
 }) {
   const styles = useMemo(
     () => ({
       sectionTitle: {
         color: theme.colors.foregroundMuted,
-        fontSize: Math.max(11, (theme.fontSize?.sm ?? 12) - 1),
-        fontWeight: "600" as const,
-        letterSpacing: 0.6,
-        textTransform: "uppercase" as const,
+        fontSize: theme.fontSize?.sm ?? 12,
         marginBottom: 8,
       },
       fieldLabel: {
         color: theme.colors.foreground,
         fontSize: theme.fontSize?.sm ?? 13,
-        fontWeight: "500" as const,
         marginBottom: 6,
       },
       group: {
@@ -234,7 +254,8 @@ export const PickerFiltersModal = memo(function PickerFiltersModal({
       resetText: {
         color: theme.colors.foreground,
         fontSize: theme.fontSize?.sm ?? 13,
-        fontWeight: "500" as const,
+        flexShrink: 1,
+        textAlign: "center" as const,
       },
     }),
     [theme],
@@ -242,8 +263,8 @@ export const PickerFiltersModal = memo(function PickerFiltersModal({
 
   if (!hasModal || !open) return null;
 
-  const hasAnythingToReset =
-    countActiveFilters(filters, prefs, multiHost) > 0 || hasCustomDisplay(prefs, multiHost);
+  const hasFiltersToClear = countSessionFilters(filters, multiHost) > 0;
+  const hasDisplayToReset = hasCustomDisplay(prefs, multiHost);
 
   const statusOptions: readonly { value: StatusFilter; label: string }[] = [
     { value: "all", label: t("filter.statusAll") },
@@ -332,17 +353,58 @@ export const PickerFiltersModal = memo(function PickerFiltersModal({
                 onPress={() => onChangeFilters({ ...filters, project: null })}
               />
               {projects.map((project) => {
-                const active = filters.project === project;
+                const active = filters.project === project.key;
                 return (
                   <Pill
-                    key={project}
-                    label={project}
+                    key={project.key}
+                    label={project.label}
                     active={active}
                     theme={theme}
                     onPress={() =>
                       onChangeFilters({
                         ...filters,
-                        project: active ? null : project,
+                        project: active ? null : project.key,
+                      })
+                    }
+                  />
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
+
+        {providers.length > 1 ? (
+          <View style={styles.group}>
+            <Text style={styles.fieldLabel}>{t("filter.provider")}</Text>
+            <View style={styles.pills}>
+              <Pill
+                label={t("filter.allProviders")}
+                active={filters.provider === null}
+                theme={theme}
+                onPress={() => onChangeFilters({ ...filters, provider: null })}
+              />
+              {providers.map((provider) => {
+                const active = filters.provider === provider.id;
+                return (
+                  <Pill
+                    key={provider.id}
+                    label={provider.label}
+                    active={active}
+                    icon={
+                      hasProviderIcon ? (
+                        <ProviderIcon
+                          provider={provider.id}
+                          hostId={provider.hostId}
+                          size={13}
+                          color={active ? theme.colors.foreground : theme.colors.foregroundMuted}
+                        />
+                      ) : undefined
+                    }
+                    theme={theme}
+                    onPress={() =>
+                      onChangeFilters({
+                        ...filters,
+                        provider: active ? null : provider.id,
                       })
                     }
                   />
@@ -366,6 +428,18 @@ export const PickerFiltersModal = memo(function PickerFiltersModal({
             ))}
           </View>
         </View>
+
+        {hasFiltersToClear ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("filter.clearFilters")}
+            style={styles.resetBtn}
+            onPress={onClearFilters}
+          >
+            <Icon name="FilterX" size={14} color={theme.colors.foregroundMuted} />
+            <Text style={styles.resetText}>{t("filter.clearFilters")}</Text>
+          </Pressable>
+        ) : null}
 
         <View style={styles.divider} />
         <Text style={styles.sectionTitle}>{t("filter.sectionDisplay")}</Text>
@@ -419,15 +493,15 @@ export const PickerFiltersModal = memo(function PickerFiltersModal({
           onToggle={() => onChangePrefs({ showTimestamps: !prefs.showTimestamps })}
         />
 
-        {hasAnythingToReset ? (
+        {hasDisplayToReset ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={t("filter.reset")}
+            accessibilityLabel={t("filter.resetDisplay")}
             style={styles.resetBtn}
-            onPress={onReset}
+            onPress={onResetDisplay}
           >
             <Icon name="RotateCcw" size={14} color={theme.colors.foregroundMuted} />
-            <Text style={styles.resetText}>{t("filter.reset")}</Text>
+            <Text style={styles.resetText}>{t("filter.resetDisplay")}</Text>
           </Pressable>
         ) : null}
       </Modal.Content>

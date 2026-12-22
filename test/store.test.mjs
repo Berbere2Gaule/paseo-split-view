@@ -4,26 +4,44 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+  assignAgent,
+  buildProjectLabels,
   clampRatio,
+  clampRatioForSize,
+  commitCompareSession,
   COMPOSER_MODE_VALUES,
   composerPropFor,
+  computeConversationLabels,
   DEFAULT_COMPOSER_MODES,
   DEFAULT_ORIENTATION,
   DEFAULT_PICKER_PREFS,
   DEFAULT_RATIO,
+  DEFAULT_RATIOS,
+  effectiveComposerProp,
+  extractLastAssistantMessage,
+  fold,
+  formatProviderName,
   MAX_RATIO,
+  MAX_RECENT_PAIRS,
+  mergeHydratedLayout,
   MIN_RATIO,
   nextComposerMode,
+  normalizeSavedGroupBy,
   normalizeTarget,
   ORIENTATION_VALUES,
   other,
   PLACEMENTS,
   placementOrientation,
   placementSide,
+  recordRecentPair,
+  resolveSelectableProviders,
   sameComposerModes,
-  sidePlacement,
   samePickerPrefs,
+  sameRatios,
+  sameRecentPairs,
+  sidePlacement,
   sameTarget,
+  startCompareSession,
   targetHostId,
   targetKey,
   withAgent,
@@ -171,4 +189,346 @@ test("placements map to a stored side and a layout", () => {
       placement,
     );
   }
+});
+
+test("sameRatios compares horizontal and vertical ratios independently", () => {
+  assert.equal(sameRatios(DEFAULT_RATIOS, { horizontal: 0.5, vertical: 0.5 }), true);
+  assert.equal(sameRatios(DEFAULT_RATIOS, { horizontal: 0.6, vertical: 0.5 }), false);
+  assert.equal(sameRatios(DEFAULT_RATIOS, { horizontal: 0.5, vertical: 0.4 }), false);
+});
+
+test("buildProjectLabels keeps unique names clean and disambiguates cross-host collisions", () => {
+  const hostLabels = new Map([
+    ["pc", "ASUS-TUF"],
+    ["vps", "VPS Hostkey"],
+  ]);
+  const built = buildProjectLabels(
+    [
+      { key: "pc:p1", name: "Nassim", hostId: "pc" },
+      { key: "vps:p2", name: "Documents", hostId: "vps" },
+      { key: "pc:p3", name: "SplitView", hostId: "pc" },
+      { key: "vps:p4", name: "splitview", hostId: "vps" },
+    ],
+    hostLabels,
+  );
+  assert.equal(built.labels.get("pc:p1"), "Nassim");
+  assert.equal(built.labels.get("vps:p2"), "Documents");
+  assert.equal(built.labels.get("pc:p3"), "SplitView · ASUS-TUF");
+  assert.equal(built.labels.get("vps:p4"), "splitview · VPS Hostkey");
+  assert.deepEqual(
+    built.options.map((o) => o.key),
+    ["vps:p2", "pc:p1", "pc:p3", "vps:p4"],
+  );
+});
+
+test("formatProviderName maps known providers and capitalizes custom IDs", () => {
+  assert.equal(formatProviderName("claude"), "Claude");
+  assert.equal(formatProviderName("codex"), "Codex");
+  assert.equal(formatProviderName("opencode"), "OpenCode");
+  assert.equal(formatProviderName("my-custom_agent"), "My Custom Agent");
+  assert.equal(formatProviderName("   "), "");
+});
+
+test("resolveSelectableProviders filters unusable entries and prioritizes shown/default models", () => {
+  const resolved = resolveSelectableProviders([
+    {
+      provider: "disabled",
+      status: "ready",
+      enabled: false,
+      models: [{ id: "m1", label: "M1" }],
+    },
+    {
+      provider: "loading-prov",
+      status: "loading",
+      enabled: true,
+      models: [{ id: "m1", label: "M1" }],
+    },
+    {
+      provider: "empty-prov",
+      status: "ready",
+      enabled: true,
+      models: [{ id: "hidden", label: "Hidden", isSelectable: false }],
+    },
+    {
+      provider: "claude",
+      status: "ready",
+      enabled: true,
+      shownModels: ["opus", "sonnet"],
+      models: [
+        { id: "old", label: "Old", legacy: true },
+        { id: "haiku", label: "Haiku" },
+        { id: "sonnet", label: "Sonnet", isDefault: true },
+        { id: "opus", label: "Opus" },
+      ],
+    },
+    {
+      provider: "codex",
+      status: "ready",
+      enabled: true,
+      label: "OpenAI Codex",
+      models: [
+        { id: "legacy-1", label: "Legacy 1", legacy: true },
+        { id: "gpt-next", label: "GPT Next" },
+      ],
+    },
+  ]);
+
+  assert.equal(resolved.length, 2);
+  assert.equal(resolved[0].id, "claude");
+  assert.equal(resolved[0].label, "Claude");
+  assert.equal(resolved[0].defaultModelId, "sonnet");
+  assert.deepEqual(
+    resolved[0].primaryModels.map((m) => m.id),
+    ["opus", "sonnet"],
+  );
+  assert.deepEqual(
+    resolved[0].extraModels.map((m) => m.id),
+    ["haiku", "old"],
+  );
+
+  assert.equal(resolved[1].id, "codex");
+  assert.equal(resolved[1].label, "OpenAI Codex");
+  assert.equal(resolved[1].defaultModelId, "gpt-next");
+  assert.deepEqual(
+    resolved[1].primaryModels.map((m) => m.id),
+    ["gpt-next"],
+  );
+  assert.deepEqual(
+    resolved[1].extraModels.map((m) => m.id),
+    ["legacy-1"],
+  );
+});
+
+test("recordRecentPair deduplicates pairs regardless of order and caps length", () => {
+  const a = { agentId: "a", hostId: "h1" };
+  const b = { agentId: "b", hostId: "h1" };
+  const c = { agentId: "c", hostId: "h2" };
+  const d = { agentId: "d", hostId: "h2" };
+  const e = { agentId: "e", hostId: "h1" };
+
+  // Incomplete or identical pairs are ignored.
+  assert.deepEqual(recordRecentPair([], a, null), []);
+  assert.deepEqual(recordRecentPair([], a, a), []);
+
+  let list = recordRecentPair([], a, b);
+  assert.equal(list.length, 1);
+
+  // Recording the exact top pair returns the same array reference.
+  assert.equal(recordRecentPair(list, a, b), list);
+
+  // Reversed pair replaces the existing entry at the top instead of duplicating.
+  list = recordRecentPair(list, b, a);
+  assert.equal(list.length, 1);
+  assert.deepEqual(list[0], { left: b, right: a });
+
+  // Capped at MAX_RECENT_PAIRS.
+  list = recordRecentPair(list, a, c);
+  list = recordRecentPair(list, a, d);
+  list = recordRecentPair(list, a, e);
+  assert.equal(list.length, MAX_RECENT_PAIRS);
+  assert.deepEqual(list[0], { left: a, right: e });
+  assert.equal(sameRecentPairs(list, [...list]), true);
+});
+
+test("extractLastAssistantMessage returns the newest non-empty assistant reply", () => {
+  assert.equal(extractLastAssistantMessage([]), null);
+  assert.equal(
+    extractLastAssistantMessage([
+      { item: { type: "user_message", text: "Hi" } },
+      { item: { type: "tool_call" } },
+    ]),
+    null,
+  );
+  assert.equal(
+    extractLastAssistantMessage([
+      { item: { type: "assistant_message", text: "First reply" } },
+      { item: { type: "tool_call" } },
+      { item: { type: "assistant_message", text: "  Final answer  " } },
+      { item: { type: "assistant_message", text: "   " } },
+      { item: { type: "notification", text: "ignored" } },
+    ]),
+    "Final answer",
+  );
+});
+
+test("fold handles null, undefined, empty strings, and strips accents safely", () => {
+  assert.equal(fold(null), "");
+  assert.equal(fold(undefined), "");
+  assert.equal(fold(""), "");
+  assert.equal(fold("Vue Scindée — État"), "vue scindee — etat");
+});
+
+test("assignAgent unifies transitions and moves composer modes with conversations", () => {
+  const a = { agentId: "a", hostId: "h1" };
+  const b = { agentId: "b", hostId: "h1" };
+  const c = { agentId: "c", hostId: "h2" };
+
+  // Start with A in watch mode on the left and B in full mode on the right.
+  const swapped = assignAgent({ left: a, right: b }, { left: "watch", right: "full" }, b, "left", "h1");
+  assert.deepEqual(swapped, {
+    left: b,
+    right: a,
+    composer: { left: "full", right: "watch" },
+  });
+
+  // Placing C on left when right is empty shifts A (and its watch mode) to the right.
+  const shifted = assignAgent({ left: a, right: null }, { left: "watch", right: "full" }, c, "left", "h1");
+  assert.deepEqual(shifted, {
+    left: c,
+    right: a,
+    composer: { left: "full", right: "watch" },
+  });
+
+  // Clearing left resets left's mode while keeping right intact.
+  const cleared = assignAgent({ left: c, right: a }, { left: "watch", right: "watch" }, null, "left", "h1");
+  assert.deepEqual(cleared, {
+    left: null,
+    right: a,
+    composer: { left: "full", right: "watch" },
+  });
+});
+
+test("mergeHydratedLayout merges per-side without dropping untouched saved slot", () => {
+  const a = { agentId: "a", hostId: "h1" };
+  const b = { agentId: "b", hostId: "h1" };
+  const c = { agentId: "c", hostId: "h2" };
+  const baseLayout = {
+    left: null,
+    right: null,
+    ratios: DEFAULT_RATIOS,
+    orientation: DEFAULT_ORIENTATION,
+    composer: DEFAULT_COMPOSER_MODES,
+    prefs: DEFAULT_PICKER_PREFS,
+    recentPairs: [],
+  };
+  const saved = {
+    ...baseLayout,
+    left: a,
+    right: b,
+    ratios: { horizontal: 0.35, vertical: 0.65 },
+    composer: { left: "watch", right: "full" },
+  };
+  const current = {
+    ...baseLayout,
+    left: c,
+    composer: { left: "full", right: "full" },
+  };
+  const dirty = {
+    left: true,
+    right: false,
+    horizontalRatio: false,
+    verticalRatio: false,
+    orientation: false,
+    leftComposer: true,
+    rightComposer: false,
+    prefs: false,
+    recentPairs: false,
+  };
+
+  const merged = mergeHydratedLayout(current, saved, dirty, "h1");
+  assert.deepEqual(merged.left, c);
+  assert.deepEqual(merged.right, b);
+  assert.deepEqual(merged.ratios, { horizontal: 0.35, vertical: 0.65 });
+  assert.deepEqual(merged.composer, { left: "full", right: "full" });
+
+  // Deduplicates if the pre-hydration side placed the opposite side's saved target.
+  const deduped = mergeHydratedLayout({ ...current, left: b }, saved, dirty, "h1");
+  assert.deepEqual(deduped.left, b);
+  assert.equal(deduped.right, null);
+});
+
+test("startCompareSession and commitCompareSession are non-destructive and preserve modes", () => {
+  const a = { agentId: "a", hostId: "h1" };
+  const b = { agentId: "b", hostId: "h1" };
+  const c = { agentId: "c", hostId: "h2" };
+
+  // Comparing from B (already on the right) anchors right and picks left.
+  const fromRight = startCompareSession({ left: a, right: b }, b, "h1");
+  assert.deepEqual(fromRight, { anchor: b, anchorSide: "right", pickSide: "left" });
+
+  // Comparing from C (outside pair) previews C on left and picks right.
+  const fromOutside = startCompareSession({ left: a, right: b }, c, "h1");
+  assert.deepEqual(fromOutside, { anchor: c, anchorSide: "left", pickSide: "right" });
+
+  // Picking the anchor itself is rejected.
+  assert.equal(
+    commitCompareSession({ left: a, right: b }, { left: "watch", right: "full" }, fromOutside, c, "h1"),
+    null,
+  );
+
+  // Committing C with A preserves A's existing watch mode.
+  const committed = commitCompareSession(
+    { left: a, right: b },
+    { left: "watch", right: "full" },
+    fromOutside,
+    a,
+    "h1",
+  );
+  assert.deepEqual(committed, {
+    left: c,
+    right: a,
+    composer: { left: "full", right: "watch" },
+  });
+});
+
+test("computeConversationLabels leads with agent title for subagents and shared workspaces", () => {
+  const ws = { title: "Ajouter plugin Paseo", name: "nassim", projectDisplayName: "Nassim" };
+
+  // Normal standalone conversation aligns with sidebar (workspace title first).
+  const normal = computeConversationLabels({
+    agent: { title: "Tu peux lancer un agent", parentAgentId: null },
+    workspace: ws,
+    hostLabel: "ASUS-TUF",
+    multiHost: true,
+    fallbackTitle: "Untitled",
+  });
+  assert.equal(normal.primary, "Ajouter plugin Paseo");
+  assert.equal(normal.agentTitle, "Tu peux lancer un agent");
+  assert.equal(normal.workspaceTitle, null);
+
+  // Subagent leads with agent title so sibling subagents are immediately distinguishable.
+  const sub = computeConversationLabels({
+    agent: { title: "[Comité] Audit (Opus 5.5)", parentAgentId: "parent-1" },
+    workspace: ws,
+    hostLabel: "ASUS-TUF",
+    multiHost: true,
+    fallbackTitle: "Untitled",
+  });
+  assert.equal(sub.primary, "[Comité] Audit (Opus 5.5)");
+  assert.equal(sub.workspaceTitle, "Ajouter plugin Paseo");
+  assert.equal(sub.agentTitle, null);
+
+  // Shared workspace forces agent title first even for root conversations.
+  const shared = computeConversationLabels({
+    agent: { title: "Session 2", parentAgentId: null },
+    workspace: ws,
+    preferAgentTitle: true,
+    fallbackTitle: "Untitled",
+  });
+  assert.equal(shared.primary, "Session 2");
+  assert.equal(shared.workspaceTitle, "Ajouter plugin Paseo");
+});
+
+test("effectiveComposerProp hides composer when hidden or in watch mode", () => {
+  assert.equal(effectiveComposerProp("full", false), undefined);
+  assert.equal(effectiveComposerProp("full", true), false);
+  assert.equal(effectiveComposerProp("watch", false), false);
+  assert.equal(effectiveComposerProp("watch", true), false);
+});
+
+test("clampRatioForSize subtracts divider thickness and rounds to 0.001", () => {
+  // 610px total - 10px divider = 600px usable -> 300px min forces 0.5 exactly.
+  assert.equal(clampRatioForSize(0.25, 610, 300, 10), 0.5);
+  assert.equal(clampRatioForSize(0.75, 610, 300, 10), 0.5);
+  // 1010px total - 10px divider = 1000px usable -> 300px min gives [0.3, 0.7].
+  assert.equal(clampRatioForSize(0.2, 1010, 300, 10), 0.3);
+  assert.equal(clampRatioForSize(0.8, 1010, 300, 10), 0.7);
+  assert.equal(clampRatioForSize(0.456789, 1010, 300, 10), 0.457);
+});
+
+test("normalizeSavedGroupBy migrates legacy workspace value to project", () => {
+  assert.equal(normalizeSavedGroupBy("workspace"), "project");
+  assert.equal(normalizeSavedGroupBy("project"), "project");
+  assert.equal(normalizeSavedGroupBy("host"), "host");
+  assert.equal(normalizeSavedGroupBy("unknown"), "none");
 });

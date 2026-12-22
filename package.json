@@ -1,6 +1,6 @@
 {
   "name": "paseo-split-view",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "description": "Lightweight, client-only split view for two Paseo conversations across workspaces and devices — desktop, tablet, and mobile.",
   "author": "Berbere2Gaule",
   "license": "MIT",
@@ -38,7 +38,7 @@
     "test": "node --test test/store.test.mjs"
   },
   "devDependencies": {
-    "@getpaseo/plugin": "0.21.5",
+    "@getpaseo/plugin": "0.22.2",
     "@types/node": "^20.9.0",
     "@types/react": "~19.2.0",
     "react": "19.1.0",

@@ -3,7 +3,16 @@ import type { AgentRef, PluginHostProps, PluginHostSummary } from "@getpaseo/plu
 import { useAgent, useAgents, useHosts } from "@getpaseo/plugin/client";
 import { useEffect, useMemo, useState } from "react";
 import type { Translate } from "./i18n";
-import { sidePlacement, type ComposerMode, type Side, type SplitOrientation } from "./store";
+import {
+  computeConversationLabels,
+  fold,
+  sidePlacement,
+  type ComposerMode,
+  type Side,
+  type SplitOrientation,
+} from "./store";
+
+export { fold };
 
 type Theme = PluginHostProps["theme"];
 
@@ -29,6 +38,47 @@ export function useAgentRef(
   return matches[0] ?? null;
 }
 
+/**
+ * Resolves up to two host-scoped AgentRefs in a single `useAgents` query, avoiding duplicate full
+ * scans in surfaces that track both halves of a split (sidebar, phone tabs, recent pairs).
+ */
+export function useAgentRefPair(
+  leftHostId: string | null | undefined,
+  leftAgentId: string | null | undefined,
+  rightHostId: string | null | undefined,
+  rightAgentId: string | null | undefined,
+): readonly [AgentRef | null, AgentRef | null] {
+  const query = useMemo(() => {
+    const hasLeft = Boolean(leftHostId && leftAgentId);
+    const hasRight = Boolean(rightHostId && rightAgentId);
+    if (!hasLeft && !hasRight) return EMPTY_AGENT_QUERY;
+    const hosts: string[] = [];
+    if (leftHostId) hosts.push(leftHostId);
+    if (rightHostId && rightHostId !== leftHostId) hosts.push(rightHostId);
+    return {
+      hosts,
+      where: (agent: PluginAgentSnapshot) =>
+        (hasLeft && agent.hostId === leftHostId && agent.id === leftAgentId) ||
+        (hasRight && agent.hostId === rightHostId && agent.id === rightAgentId),
+    };
+  }, [leftHostId, leftAgentId, rightHostId, rightAgentId]);
+
+  const matches = useAgents(query);
+  return useMemo(() => {
+    let left: AgentRef | null = null;
+    let right: AgentRef | null = null;
+    for (const ref of matches) {
+      if (leftHostId && leftAgentId && ref.hostId === leftHostId && ref.id === leftAgentId) {
+        left = ref;
+      }
+      if (rightHostId && rightAgentId && ref.hostId === rightHostId && ref.id === rightAgentId) {
+        right = ref;
+      }
+    }
+    return [left, right] as const;
+  }, [matches, leftHostId, leftAgentId, rightHostId, rightAgentId]);
+}
+
 /** Subscribes to a selected view of an agent across hosts using Paseo's own AgentRef. */
 export function useAgentByTarget<Selection>(
   hostId: string | null | undefined,
@@ -44,10 +94,22 @@ export function isHostOffline(status: PluginHostSummary["status"] | null | undef
 }
 
 /**
- * Delays the "missing conversation" fallback slightly so initial host hydration never flashes,
- * and resets immediately whenever `key` changes (even between two missing conversations).
+ * Delays the "missing conversation" fallback so initial host hydration never flashes.
+ * Uses a longer grace window when the online host has not hydrated any agents yet (e.g. a slow VPS
+ * right after reconnect), and resets immediately whenever `key` changes.
  */
-export function useMissingSettled(missing: boolean, key: string): boolean {
+export function useMissingSettled(
+  missing: boolean,
+  key: string,
+  hostId?: string | null,
+): boolean {
+  const hostProbeQuery = useMemo(
+    () => (missing && hostId ? { hosts: [hostId] } : EMPTY_AGENT_QUERY),
+    [missing, hostId],
+  );
+  const hostAgents = useAgents(hostProbeQuery);
+  const delayMs = hostAgents.length > 0 ? 600 : 2500;
+
   const [settledKey, setSettledKey] = useState<string | null>(null);
   useEffect(() => {
     if (!missing) {
@@ -55,9 +117,9 @@ export function useMissingSettled(missing: boolean, key: string): boolean {
       return;
     }
     setSettledKey(null);
-    const timer = setTimeout(() => setSettledKey(key), 600);
+    const timer = setTimeout(() => setSettledKey(key), delayMs);
     return () => clearTimeout(timer);
-  }, [missing, key]);
+  }, [missing, key, delayMs]);
   return missing && settledKey === key;
 }
 
@@ -82,20 +144,56 @@ export function useHostInfo(): HostInfo {
   }, [hosts]);
 }
 
-/** Minimal agent fields needed by picker rows and slot headers (avoids re-renders on unrelated fields). */
-export function selectAgentDisplay(agent: PluginAgentSnapshot) {
+/**
+ * Minimal agent fields for slot headers, tabs, and recent pairs.
+ * Deliberately excludes `lastActivityAt` so streaming updates never re-render slot headers.
+ */
+export function selectSlotAgent(agent: PluginAgentSnapshot) {
   return {
+    ref: agent.ref,
     id: agent.id,
     hostId: agent.hostId,
     workspaceId: agent.workspaceId,
     workspace: agent.workspace,
     provider: agent.provider,
+    model: agent.model,
+    title: agent.title,
+    status: agent.status,
+    requiresAttention: agent.requiresAttention,
+    attentionReason: agent.attentionReason,
+    parentAgent: agent.parentAgent,
+    parentAgentId: agent.parentAgentId,
+    backgroundWorkCount: agent.backgroundWork?.count ?? 0,
+  };
+}
+
+/** Minimal agent fields needed by picker rows (includes `lastActivityAt` for relative timestamps). */
+export function selectAgentDisplay(agent: PluginAgentSnapshot) {
+  return {
+    ref: agent.ref,
+    id: agent.id,
+    hostId: agent.hostId,
+    workspaceId: agent.workspaceId,
+    workspace: agent.workspace,
+    provider: agent.provider,
+    model: agent.model,
     title: agent.title,
     status: agent.status,
     requiresAttention: agent.requiresAttention,
     attentionReason: agent.attentionReason,
     lastActivityAt: agent.lastActivityAt,
+    parentAgent: agent.parentAgent,
     parentAgentId: agent.parentAgentId,
+    backgroundWorkCount: agent.backgroundWork?.count ?? 0,
+  };
+}
+
+/** Minimal status selector for attention dots (Restore button, sidebar row). */
+export function selectAttentionFields(agent: PluginAgentSnapshot) {
+  return {
+    status: agent.status,
+    requiresAttention: agent.requiresAttention,
+    attentionReason: agent.attentionReason,
   };
 }
 
@@ -120,29 +218,25 @@ export function workspaceLabelOf(
 }
 
 /**
- * Presentation labels for a conversation, prioritizing the sidebar's workspace title so users
- * recognize sessions immediately, with project, host and agent prompt as secondary context.
+ * Presentation labels for a conversation, leading with the agent title for subagents or shared
+ * workspaces and with the sidebar's workspace title otherwise.
  */
 export function formatConversationLabels(input: {
-  agent: Pick<PluginAgentSnapshot, "title"> | null | undefined;
-  workspace: Pick<PluginWorkspaceSnapshot, "title" | "name" | "projectDisplayName"> | null | undefined;
+  agent:
+    | Pick<PluginAgentSnapshot, "title" | "parentAgentId" | "parentAgent" | "provider">
+    | Pick<PluginAgentSnapshot, "title">
+    | null
+    | undefined;
+  workspace:
+    | Pick<PluginWorkspaceSnapshot, "title" | "name" | "projectDisplayName">
+    | null
+    | undefined;
   hostLabel?: string | null;
   multiHost?: boolean;
+  preferAgentTitle?: boolean;
   fallbackTitle: string;
-}): {
-  primary: string;
-  project: string | null;
-  host: string | null;
-  agentTitle: string | null;
-} {
-  const wsLabel = workspaceLabelOf(input.workspace);
-  const rawAgentTitle = input.agent?.title?.trim() || null;
-  const primary = wsLabel ?? rawAgentTitle ?? input.fallbackTitle;
-  const rawProject = input.workspace?.projectDisplayName?.trim() || null;
-  const project = rawProject && rawProject !== primary ? rawProject : null;
-  const host = input.multiHost && input.hostLabel ? input.hostLabel : null;
-  const agentTitle = wsLabel && rawAgentTitle && rawAgentTitle !== wsLabel ? rawAgentTitle : null;
-  return { primary, project, host, agentTitle };
+}) {
+  return computeConversationLabels(input);
 }
 
 /** Picker subtitle for a side, as a whole sentence so each language can get its grammar right. */
@@ -172,7 +266,7 @@ export function tabLabel(t: Translate, side: Side): string {
   return t(side === "left" ? "common.leftCapital" : "common.rightCapital");
 }
 
-/** Tooltip of the read-only toggle: what it does now, from the current mode. */
+/** Tooltip of the Watch toggle: what it does now, from the current mode. */
 export function readOnlyToggleTitle(t: Translate, mode: ComposerMode): string {
   return t(mode === "watch" ? "slot.readOnlyOff" : "slot.readOnlyOn");
 }
@@ -221,9 +315,4 @@ export function relativeTime(iso: string, t: Translate, locale: string, now = Da
   } catch {
     return `${String(date.getDate()).padStart(2, "0")}/${String(date.getMonth() + 1).padStart(2, "0")}`;
   }
-}
-
-/** Lowercase, without accents, for search. */
-export function fold(text: string): string {
-  return text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 }

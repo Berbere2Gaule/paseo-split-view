@@ -1,6 +1,6 @@
 import type { PluginAgentSnapshot } from "@getpaseo/plugin";
 import type { PluginClientContext, PluginSidebarItemProps } from "@getpaseo/plugin/client";
-import { useWorkspaces } from "@getpaseo/plugin/client";
+import { useAgent, useWorkspaces } from "@getpaseo/plugin/client";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
 import { useCallback, useEffect, useMemo } from "react";
 import { Platform, View } from "react-native";
@@ -9,13 +9,15 @@ import { messages, useSplitTranslation } from "./client/i18n";
 import { PLACEMENT_UI } from "./client/placement";
 import { ConversationPanel, openBeside, SIDE_PANEL_ID, sidePanelIdentity, sidePanelParams } from "./client/side-panel";
 import { SCOPE, SCREEN_ID, SplitScreen } from "./client/split-screen";
-import { useAgentByTarget } from "./client/status";
+import { useAgentRefPair } from "./client/status";
 import {
+  isCompactViewport,
   LayoutPersistence,
   placeAgent,
   PLACEMENTS,
   placementOrientation,
   placementSide,
+  requestCompareIntent,
   requestSplitIntent,
   resetStore,
   setOrientation,
@@ -25,7 +27,7 @@ import {
   type Placement,
 } from "./client/store";
 
-const supportsNativeSplits = Platform.OS === "web";
+const isWebRuntime = Platform.OS === "web";
 const selectRequiresAttention = (agent: PluginAgentSnapshot) => agent.requiresAttention;
 
 export default function contribute(client: PluginClientContext) {
@@ -37,6 +39,10 @@ export default function contribute(client: PluginClientContext) {
     setOrientation(placementOrientation(placement));
     placeAgent(target, side);
     requestSplitIntent(side, false);
+    client.openScreen({ screenId: SCREEN_ID });
+  };
+  const compare = (target: AgentTarget) => {
+    requestCompareIntent(target);
     client.openScreen({ screenId: SCREEN_ID });
   };
   const openSplit = () => {
@@ -55,10 +61,9 @@ export default function contribute(client: PluginClientContext) {
     }),
   );
 
-  // Desktop/web only: a conversation from any workspace or device, as a pane of this workspace,
-  // beside its files and terminals. Touch devices collapse panes into tabs, and there the four
-  // "send to" placements of the Split view already cover it.
-  if (supportsNativeSplits) {
+  // Web/desktop: keep the workspace panel registered so restored tabs always resolve, while
+  // guarding invocation at runtime against narrow/mobile web viewports.
+  if (isWebRuntime) {
     cleanups.push(
       client.addWorkspacePanel({
         id: SIDE_PANEL_ID,
@@ -74,19 +79,35 @@ export default function contribute(client: PluginClientContext) {
         icon: "PanelRightOpen",
         context: "workspace",
         run({ workspaceLayout }) {
-          openBeside(workspaceLayout);
+          if (isCompactViewport() || !openBeside(workspaceLayout)) {
+            openSplit();
+          }
         },
-      }),
-      client.addKeybinding({ action: "beside", combo: "Mod+Shift+O" }),
-      client.addCommandCenterItem({
-        id: "cc-beside",
-        action: "beside",
-        keywords: ["split", "pane", "beside", "scinder", "volet", "à côté"],
       }),
     );
   }
 
-  // Send the conversation on screen to one side of the split view (ids send.left, send.right, …).
+  // Primary agent action: non-destructive "Compare with…" (anchors this conversation, picks the second).
+  cleanups.push(
+    client.addAction({
+      id: "compare",
+      title: messages.message("actions.compareWith"),
+      icon: "Columns2",
+      context: "agent",
+      run({ agent }) {
+        compare({ agentId: agent.id, hostId: agent.hostId });
+      },
+    }),
+    client.addCommandCenterItem({
+      id: "cc-compare",
+      action: "compare",
+      keywords: ["split", "compare", "side by side", "scinder", "comparer", "côte à côte"],
+    }),
+  );
+
+  // Explicit directional placements stay registered (for header menu & customizable Settings → Shortcuts),
+  // without default Ctrl+Alt+Arrow bindings (which conflict with GNOME / Intel Windows drivers) and
+  // without cluttering the Command Center.
   for (const placement of PLACEMENTS) {
     const id = `send.${placement}`;
     const ui = PLACEMENT_UI[placement];
@@ -99,15 +120,6 @@ export default function contribute(client: PluginClientContext) {
         run({ agent }) {
           send({ agentId: agent.id, hostId: agent.hostId }, placement);
         },
-      }),
-      client.addKeybinding({ action: id, combo: ui.combo }),
-      client.addCommandCenterItem({
-        id: `cc-send-${placement}`,
-        action: id,
-        keywords:
-          placement === "left" || placement === "right"
-            ? ["split", "side by side", "scinder", "côte à côte"]
-            : ["split", "stack", "top", "bottom", "scinder", "empiler", "haut", "bas"],
       }),
     );
   }
@@ -128,7 +140,8 @@ export default function contribute(client: PluginClientContext) {
       keywords: ["split", "side by side", "scinder", "côte à côte"],
     }),
 
-    // Handled by the split view while it is on screen.
+    // Scoped screen actions: active via keyboard shortcuts only while Split View is on screen,
+    // intentionally omitted from the global Command Center so they never appear as silent no-ops.
     client.addAction({
       id: "swap",
       title: messages.message("actions.swap"),
@@ -136,11 +149,6 @@ export default function contribute(client: PluginClientContext) {
       context: "global",
     }),
     client.addKeybinding({ action: "swap", combo: "Mod+Shift+X", when: { scope: SCOPE } }),
-    client.addCommandCenterItem({
-      id: "cc-swap",
-      action: "swap",
-      keywords: ["split", "swap", "échanger", "inverser"],
-    }),
     client.addAction({
       id: "reset-width",
       title: messages.message("actions.resetWidth"),
@@ -159,14 +167,54 @@ export default function contribute(client: PluginClientContext) {
       combo: "Mod+Shift+L",
       when: { scope: SCOPE },
     }),
-    client.addCommandCenterItem({
-      id: "cc-toggle-orientation",
-      action: "toggle-orientation",
-      keywords: ["split", "stack", "vertical", "horizontal", "empiler"],
+    client.addAction({
+      id: "toggle-maximize",
+      title: messages.message("actions.toggleMaximize"),
+      icon: "Maximize2",
+      context: "global",
+    }),
+    client.addKeybinding({
+      action: "toggle-maximize",
+      combo: "Mod+Shift+M",
+      when: { scope: SCOPE },
+    }),
+    client.addAction({
+      id: "toggle-readonly-left",
+      title: messages.message("actions.toggleReadOnlyLeft"),
+      icon: "Eye",
+      context: "global",
+    }),
+    client.addKeybinding({
+      action: "toggle-readonly-left",
+      combo: "Mod+Shift+1",
+      when: { scope: SCOPE },
+    }),
+    client.addAction({
+      id: "toggle-readonly-right",
+      title: messages.message("actions.toggleReadOnlyRight"),
+      icon: "Eye",
+      context: "global",
+    }),
+    client.addKeybinding({
+      action: "toggle-readonly-right",
+      combo: "Mod+Shift+2",
+      when: { scope: SCOPE },
+    }),
+    client.addAction({
+      id: "pick-left",
+      title: messages.message("actions.pickLeft"),
+      icon: "ListTree",
+      context: "global",
+    }),
+    client.addAction({
+      id: "pick-right",
+      title: messages.message("actions.pickRight"),
+      icon: "ListTree",
+      context: "global",
     }),
   );
 
-  const headerButtons = registerHeaderButtons(client, { send, pickFor });
+  const headerButtons = registerHeaderButtons(client, { compare, send, pickFor });
   cleanups.push(headerButtons.dispose);
 
   function SplitItem({ currentScreen, openScreen, theme, host }: PluginSidebarItemProps) {
@@ -178,18 +226,14 @@ export default function contribute(client: PluginClientContext) {
     }, [workspaces, host.id]);
 
     const { left, right } = useSplitSlots();
-    const leftNeedsYou =
-      useAgentByTarget(
-        left ? targetHostId(left, host.id) : null,
-        left?.agentId ?? null,
-        selectRequiresAttention,
-      ) ?? false;
-    const rightNeedsYou =
-      useAgentByTarget(
-        right ? targetHostId(right, host.id) : null,
-        right?.agentId ?? null,
-        selectRequiresAttention,
-      ) ?? false;
+    const [leftRef, rightRef] = useAgentRefPair(
+      left ? targetHostId(left, host.id) : null,
+      left?.agentId ?? null,
+      right ? targetHostId(right, host.id) : null,
+      right?.agentId ?? null,
+    );
+    const leftNeedsYou = useAgent(leftRef ?? "", selectRequiresAttention) ?? false;
+    const rightNeedsYou = useAgent(rightRef ?? "", selectRequiresAttention) ?? false;
     const active = currentScreen?.screenId === SCREEN_ID;
 
     const open = useCallback(() => openScreen({ screenId: SCREEN_ID }), [openScreen]);
@@ -198,6 +242,7 @@ export default function contribute(client: PluginClientContext) {
         <LayoutPersistence />
         <SidebarRow
           icon="Columns2"
+          label={t("common.splitView")}
           active={active}
           onPress={open}
           trailing={

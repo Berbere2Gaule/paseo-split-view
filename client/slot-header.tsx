@@ -1,31 +1,41 @@
-import type { PluginScreenProps } from "@getpaseo/plugin/client";
-import { useWorkspace } from "@getpaseo/plugin/client";
-import { AgentChat, Icon, ProviderIcon } from "@getpaseo/plugin/client/ui";
+import type { PluginAgentSnapshot } from "@getpaseo/plugin";
+import type { AgentRef, PluginScreenProps } from "@getpaseo/plugin/client";
+import { useAgent, useWorkspace } from "@getpaseo/plugin/client";
+import { AgentChat, Icon, Modal, ProviderIcon } from "@getpaseo/plugin/client/ui";
 import { memo, Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import { Platform, Pressable, Text, View } from "react-native";
+import { Platform, Pressable, Text, View, type LayoutChangeEvent } from "react-native";
+import { ACTION_HIT_SLOP, ACTION_ICON_SIZE } from "./divider";
+import { canForwardAnswer } from "./forward-modal";
 import { useSplitTranslation } from "./i18n";
+import { LinkedConversationsControl } from "./linked-conversations";
 import { ConversationPicker, type PickedConversation } from "./picker";
+import { RecentPairsBar } from "./recent-pairs";
 import {
   formatConversationLabels,
   isHostOffline,
   pickerForText,
   readOnlyToggleTitle,
-  selectAgentDisplay,
+  selectAttentionFields,
+  selectSlotAgent,
   selectWorkspaceDisplay,
   statusText,
   tabLabel,
   toneColor,
   toneOf,
   useAgentByTarget,
+  useAgentRefPair,
   useHostInfo,
   useMissingSettled,
 } from "./status";
 import {
-  composerPropFor,
+  effectiveComposerProp,
+  other,
   SIDES,
+  sidePlacement,
   targetHostId,
   type AgentTarget,
   type ComposerMode,
+  type RecentPair,
   type Side,
   type Slots,
   type SplitOrientation,
@@ -36,6 +46,8 @@ type Navigation = PluginScreenProps["navigation"];
 
 const hasAgentChat = typeof AgentChat === "function";
 const hasProviderIcon = typeof ProviderIcon === "function";
+const hasModal = typeof Modal === "function";
+const WIDE_HEADER_MIN_WIDTH = 500;
 
 export interface LayoutToggleControl {
   readonly icon: string;
@@ -47,6 +59,9 @@ export interface SlotActions {
   onPick(side: Side): void;
   onCycleComposer(side: Side): void;
   onToggleMaximize(side: Side): void;
+  onForward?(side: Side): void;
+  onOpenLinked?(fromSide: Side, target: AgentTarget): void;
+  onSwap?(): void;
   onClear(side: Side): void;
 }
 
@@ -90,7 +105,7 @@ export function useSlotStyles(theme: Theme, compact: boolean) {
       title: { flexShrink: 1, color: theme.colors.foreground, fontSize: theme.fontSize?.sm ?? 13 },
       subtitle: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize?.sm ?? 12 },
       dot: { width: 8, height: 8, borderRadius: 4 },
-      actions: { flexDirection: "row" as const, alignItems: "center" as const },
+      actions: { flexDirection: "row" as const, alignItems: "center" as const, gap: 2 },
       actionSeparator: {
         width: 1,
         height: 14,
@@ -104,6 +119,14 @@ export function useSlotStyles(theme: Theme, compact: boolean) {
         paddingHorizontal: compact ? 6 : 4,
         paddingVertical: compact ? 8 : 4,
         borderRadius: 6,
+      },
+      buttonBadge: {
+        position: "absolute" as const,
+        top: compact ? 4 : 1,
+        right: compact ? 3 : 1,
+        width: 7,
+        height: 7,
+        borderRadius: 3.5,
       },
       toggleOn: { paddingHorizontal: compact ? 6 : 6, backgroundColor: theme.colors.surface2 },
       toggleOnText: { color: theme.colors.accent, fontSize: theme.fontSize?.sm ?? 12 },
@@ -155,6 +178,7 @@ export function IconButton({
   theme,
   styles,
   active,
+  badgeColor,
   onPress,
 }: {
   icon: string;
@@ -162,6 +186,7 @@ export function IconButton({
   theme: Theme;
   styles: SlotStyles;
   active?: boolean;
+  badgeColor?: string;
   onPress(): void;
 }) {
   return (
@@ -169,21 +194,69 @@ export function IconButton({
       accessibilityRole="button"
       accessibilityLabel={title}
       {...({ title } as object)}
-      hitSlop={4}
+      hitSlop={ACTION_HIT_SLOP}
       style={styles.button}
       onPress={onPress}
     >
       <Icon
         name={icon}
-        size={15}
+        size={ACTION_ICON_SIZE}
         color={active ? theme.colors.accent : theme.colors.foregroundMuted}
       />
+      {badgeColor ? <View style={[styles.buttonBadge, { backgroundColor: badgeColor }]} /> : null}
     </Pressable>
   );
 }
 
-/** Read-only switch: hides the composer of one conversation. Labelled while it is on. */
-function ReadOnlyToggle({
+/**
+ * Restore button shown while a pane is maximized; only subscribes to the hidden opposite pane's
+ * attention state while mounted, surfacing an alert dot if it needs attention, errors, or goes offline.
+ */
+function RestoreButtonWithAlert({
+  hiddenOtherTarget,
+  fallbackHostId,
+  theme,
+  styles,
+  onPress,
+}: {
+  hiddenOtherTarget: AgentTarget | null;
+  fallbackHostId: string;
+  theme: Theme;
+  styles: SlotStyles;
+  onPress(): void;
+}) {
+  const { t } = useSplitTranslation();
+  const otherHostId = hiddenOtherTarget ? targetHostId(hiddenOtherTarget, fallbackHostId) : null;
+  const otherAgent = useAgentByTarget(
+    otherHostId,
+    hiddenOtherTarget?.agentId ?? null,
+    selectAttentionFields,
+  );
+  const { statuses } = useHostInfo();
+  const otherOffline = otherHostId ? isHostOffline(statuses.get(otherHostId) ?? null) : false;
+  const otherTone = toneOf(otherAgent);
+  const badgeColor =
+    otherOffline || otherTone === "error"
+      ? theme.colors.statusDanger
+      : otherTone === "attention"
+        ? theme.colors.statusWarning
+        : undefined;
+  const title = badgeColor ? t("slot.restoreWithAlert") : t("slot.restore");
+
+  return (
+    <IconButton
+      icon="Minimize2"
+      title={title}
+      theme={theme}
+      styles={styles}
+      badgeColor={badgeColor}
+      onPress={onPress}
+    />
+  );
+}
+
+/** Watch-mode switch: hides the composer of one conversation while keeping permissions interactive. */
+function WatchToggle({
   mode,
   showLabel,
   theme,
@@ -231,11 +304,16 @@ function SlotLoading({ styles }: { theme?: Theme; styles: SlotStyles }) {
   return <View style={styles.fill} />;
 }
 
-/** Sidebar-aligned summary for a conversation target, plus host online/offline status. */
-function useSummary(target: AgentTarget | null, fallbackHostId: string) {
+/** Sidebar-aligned (or agent-first for subagents / shared workspaces) summary for a conversation target. */
+function useSummaryFromRef(
+  agentRef: AgentRef | null,
+  target: AgentTarget | null,
+  fallbackHostId: string,
+  preferAgentTitle = false,
+) {
   const { t } = useSplitTranslation();
   const effectiveHostId = target ? targetHostId(target, fallbackHostId) : null;
-  const agent = useAgentByTarget(effectiveHostId, target?.agentId ?? null, selectAgentDisplay);
+  const agent = useAgent(agentRef ?? "", selectSlotAgent);
   const workspace = useWorkspace(agent ? agent.workspace : "", selectWorkspaceDisplay);
   const { labels: hostLabels, statuses: hostStatuses, multiHost } = useHostInfo();
   const hostLabel = effectiveHostId ? (hostLabels.get(effectiveHostId) ?? effectiveHostId) : null;
@@ -245,6 +323,7 @@ function useSummary(target: AgentTarget | null, fallbackHostId: string) {
     workspace,
     hostLabel,
     multiHost,
+    preferAgentTitle,
     fallbackTitle: t("common.conversation"),
   });
   return {
@@ -254,6 +333,7 @@ function useSummary(target: AgentTarget | null, fallbackHostId: string) {
     hostStatus,
     title: target ? labels.primary : null,
     project: labels.project,
+    workspaceTitle: labels.workspaceTitle,
     host: labels.host,
     agentTitle: labels.agentTitle,
     tone: toneOf(agent),
@@ -265,8 +345,15 @@ function useSummary(target: AgentTarget | null, fallbackHostId: string) {
 export const ConversationSlot = memo(function ConversationSlot({
   side,
   target,
+  agentRef,
+  otherTarget,
   orientation,
   composerMode,
+  hidden = false,
+  preferAgentTitle = false,
+  canForward = false,
+  canSwap = false,
+  showSwapInMenu = false,
   compact,
   maximized,
   styles,
@@ -277,8 +364,15 @@ export const ConversationSlot = memo(function ConversationSlot({
 }: {
   side: Side;
   target: AgentTarget;
+  agentRef: AgentRef | null;
+  otherTarget?: AgentTarget | null;
   orientation: SplitOrientation;
   composerMode: ComposerMode;
+  hidden?: boolean;
+  preferAgentTitle?: boolean;
+  canForward?: boolean;
+  canSwap?: boolean;
+  showSwapInMenu?: boolean;
   compact: boolean;
   maximized: boolean;
   styles: SlotStyles;
@@ -288,7 +382,14 @@ export const ConversationSlot = memo(function ConversationSlot({
   actions: SlotActions;
 }) {
   const { t } = useSplitTranslation();
-  const summary = useSummary(target, fallbackHostId);
+  const summary = useSummaryFromRef(agentRef, target, fallbackHostId, preferAgentTitle);
+  const [headerWidth, setHeaderWidth] = useState(0);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const handleHeaderLayout = useCallback((event: LayoutChangeEvent) => {
+    const next = Math.round(event.nativeEvent.layout.width);
+    setHeaderWidth((prev) => (prev === next ? prev : next));
+  }, []);
+  const wideHeader = headerWidth >= WIDE_HEADER_MIN_WIDTH;
   // On mobile/tablet, paint headers and divider on frame 1 before mounting heavy AgentChat.
   const [chatReady, setChatReady] = useState(Platform.OS === "web");
   useEffect(() => {
@@ -296,23 +397,79 @@ export const ConversationSlot = memo(function ConversationSlot({
     const frame = requestAnimationFrame(() => setChatReady(true));
     return () => cancelAnimationFrame(frame);
   }, [chatReady]);
-  const place = [summary.project, summary.host].filter(Boolean).join(" · ");
-  const heading = compact && orientation === "horizontal" ? place || summary.agentTitle || summary.title : summary.title;
+
+  const place = [summary.workspaceTitle ?? summary.project, summary.host].filter(Boolean).join(" · ");
+  const heading =
+    compact && orientation === "horizontal" && !preferAgentTitle && !summary.agent?.parentAgentId
+      ? place || summary.agentTitle || summary.title
+      : summary.title;
   const subtitle =
-    compact && orientation === "horizontal"
+    compact && orientation === "horizontal" && !preferAgentTitle && !summary.agent?.parentAgentId
       ? [summary.status, place ? summary.agentTitle : null].filter(Boolean).join(" · ")
-      : [summary.project, summary.host, summary.status, summary.agentTitle].filter(Boolean).join(" · ");
+      : [
+          summary.workspaceTitle ?? summary.project,
+          summary.host,
+          summary.status,
+          summary.agentTitle,
+        ]
+          .filter(Boolean)
+          .join(" · ");
 
   const hostOffline = isHostOffline(summary.hostStatus);
   const missingSettled = useMissingSettled(
     !summary.agent && summary.hostStatus === "online",
     `${summary.effectiveHostId}:${target.agentId}`,
+    summary.effectiveHostId,
   );
   const canMaximize = !compact;
+  const forwardTitle = useMemo(() => {
+    const dest = sidePlacement(other(side), orientation);
+    const key = {
+      left: "forward.toLeft",
+      right: "forward.toRight",
+      top: "forward.toTop",
+      bottom: "forward.toBottom",
+    } as const;
+    return t(key[dest]);
+  }, [side, orientation, t]);
+
+  const showForwardAction = Boolean(
+    canForward && canForwardAnswer && otherTarget && actions.onForward && !hostOffline && !missingSettled,
+  );
+  const showSwapAction = Boolean(canSwap && actions.onSwap && (maximized || showSwapInMenu));
+  const showOpenNativeAction = Boolean(navigation && summary.agent && !hostOffline);
+  const menuActionCount =
+    (showForwardAction ? 1 : 0) + (showSwapAction ? 1 : 0) + (showOpenNativeAction ? 1 : 0);
+  const swapMenuLabel = maximized
+    ? t("slot.swapAndRestore")
+    : t(orientation === "vertical" ? "slot.swapVertical" : "slot.swap");
+
+  const menuRowStyle = useMemo(
+    () => ({
+      row: {
+        flexDirection: "row" as const,
+        alignItems: "center" as const,
+        gap: 10,
+        paddingHorizontal: 12,
+        paddingVertical: 11,
+        borderRadius: 8,
+        borderWidth: 1,
+        borderColor: theme.colors.border,
+        backgroundColor: theme.colors.surface1,
+      },
+      list: { gap: 8 },
+      label: {
+        flex: 1,
+        color: theme.colors.foreground,
+        fontSize: theme.fontSize?.sm ?? 13,
+      },
+    }),
+    [theme],
+  );
 
   return (
     <View style={styles.fill}>
-      <View style={styles.header}>
+      <View style={styles.header} onLayout={handleHeaderLayout}>
         {hostOffline ? (
           <View style={[styles.dot, { backgroundColor: theme.colors.statusDanger }]} />
         ) : summary.tone === "idle" ? null : (
@@ -335,7 +492,11 @@ export const ConversationSlot = memo(function ConversationSlot({
                 color={theme.colors.foregroundMuted}
               />
             ) : null}
-            <Text style={styles.title} numberOfLines={1}>
+            <Text
+              style={styles.title}
+              numberOfLines={1}
+              ellipsizeMode={summary.agent?.parentAgentId ? "middle" : "tail"}
+            >
               {heading}
             </Text>
             <Icon name="ChevronDown" size={13} color={theme.colors.foregroundMuted} />
@@ -347,30 +508,63 @@ export const ConversationSlot = memo(function ConversationSlot({
           ) : null}
         </Pressable>
         <View style={styles.actions}>
-          {/* How this conversation is shown. */}
+          {/* Linked parent / subagents & passive background work micro-badge (hidden when 0). */}
+          {summary.agent && !hostOffline && !missingSettled && actions.onOpenLinked ? (
+            <LinkedConversationsControl
+              agentRef={summary.agent.ref}
+              parentAgentRef={summary.agent.parentAgent}
+              backgroundWorkCount={summary.agent.backgroundWorkCount}
+              side={side}
+              otherTarget={otherTarget}
+              orientation={orientation}
+              fallbackHostId={fallbackHostId}
+              compact={compact}
+              theme={theme}
+              onOpenOpposite={actions.onOpenLinked}
+            />
+          ) : null}
+          {/* Watch mode: hides the composer while keeping permissions interactive. */}
           {hasAgentChat && !hostOffline && !missingSettled ? (
-            <ReadOnlyToggle
+            <WatchToggle
               mode={composerMode}
-              showLabel={!compact}
+              showLabel={wideHeader}
               theme={theme}
               styles={styles}
               onPress={() => actions.onCycleComposer(side)}
             />
           ) : null}
           {canMaximize ? (
+            maximized ? (
+              <RestoreButtonWithAlert
+                hiddenOtherTarget={otherTarget ?? null}
+                fallbackHostId={fallbackHostId}
+                theme={theme}
+                styles={styles}
+                onPress={() => actions.onToggleMaximize(side)}
+              />
+            ) : (
+              <IconButton
+                icon="Maximize2"
+                title={t("slot.maximize")}
+                theme={theme}
+                styles={styles}
+                onPress={() => actions.onToggleMaximize(side)}
+              />
+            )
+          ) : null}
+          {/* Secondary actions: show ⋯ only when 2+ actions apply; otherwise surface Open directly. */}
+          {hasModal && menuActionCount >= 2 ? (
             <IconButton
-              icon={maximized ? "Minimize2" : "Maximize2"}
-              title={maximized ? t("slot.restore") : t("slot.maximize")}
+              icon="MoreHorizontal"
+              title={t("slot.moreActions")}
               theme={theme}
               styles={styles}
-              onPress={() => actions.onToggleMaximize(side)}
+              onPress={() => setMenuOpen(true)}
             />
-          ) : null}
-          {/* Leave the split view: open the conversation where it lives, or remove it from here. */}
-          {navigation && summary.agent && !hostOffline ? (
+          ) : showOpenNativeAction && navigation ? (
             <IconButton
               icon="SquareArrowOutUpRight"
-              title={t("slot.openInWorkspace")}
+              title={t("slot.openInPaseo")}
               theme={theme}
               styles={styles}
               onPress={() =>
@@ -390,6 +584,70 @@ export const ConversationSlot = memo(function ConversationSlot({
           />
         </View>
       </View>
+      {hasModal && menuOpen && menuActionCount >= 2 ? (
+        <Modal
+          open
+          onOpenChange={setMenuOpen}
+          title={heading || t("slot.moreActions")}
+          icon={<Icon name="MoreHorizontal" size={16} color={theme.colors.foreground} />}
+        >
+          <Modal.Content>
+            <View style={menuRowStyle.list}>
+              {showForwardAction ? (
+                <Pressable
+                  accessibilityRole="button"
+                  style={menuRowStyle.row}
+                  onPress={() => {
+                    setMenuOpen(false);
+                    actions.onForward?.(side);
+                  }}
+                >
+                  <Icon name="Forward" size={ACTION_ICON_SIZE} color={theme.colors.foregroundMuted} />
+                  <Text style={menuRowStyle.label}>{forwardTitle}</Text>
+                </Pressable>
+              ) : null}
+              {showSwapAction ? (
+                <Pressable
+                  accessibilityRole="button"
+                  style={menuRowStyle.row}
+                  onPress={() => {
+                    setMenuOpen(false);
+                    if (maximized) actions.onToggleMaximize(side);
+                    actions.onSwap?.();
+                  }}
+                >
+                  <Icon
+                    name={orientation === "vertical" ? "ArrowUpDown" : "ArrowLeftRight"}
+                    size={ACTION_ICON_SIZE}
+                    color={theme.colors.foregroundMuted}
+                  />
+                  <Text style={menuRowStyle.label}>{swapMenuLabel}</Text>
+                </Pressable>
+              ) : null}
+              {showOpenNativeAction && navigation ? (
+                <Pressable
+                  accessibilityRole="button"
+                  style={menuRowStyle.row}
+                  onPress={() => {
+                    setMenuOpen(false);
+                    navigation.openAgent({
+                      agentId: target.agentId,
+                      serverId: summary.effectiveHostId,
+                    });
+                  }}
+                >
+                  <Icon
+                    name="SquareArrowOutUpRight"
+                    size={ACTION_ICON_SIZE}
+                    color={theme.colors.foregroundMuted}
+                  />
+                  <Text style={menuRowStyle.label}>{t("slot.openInPaseo")}</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          </Modal.Content>
+        </Modal>
+      ) : null}
       <View style={styles.fill}>
         {hostOffline ? (
           <View style={styles.empty}>
@@ -421,7 +679,7 @@ export const ConversationSlot = memo(function ConversationSlot({
               <AgentChat
                 agentId={target.agentId}
                 hostId={summary.effectiveHostId}
-                composer={composerPropFor(composerMode)}
+                composer={effectiveComposerProp(composerMode, hidden)}
               />
             ) : (
               <SlotLoading theme={theme} styles={styles} />
@@ -449,6 +707,8 @@ export const ConversationSlot = memo(function ConversationSlot({
   );
 });
 
+const selectAgentWorkspaceId = (agent: PluginAgentSnapshot) => agent.workspaceId;
+
 export const PickerSlot = memo(function PickerSlot({
   side,
   orientation = "horizontal",
@@ -456,6 +716,10 @@ export const PickerSlot = memo(function PickerSlot({
   cancellable,
   layoutToggle,
   marks,
+  otherTarget,
+  fallbackHostId,
+  recentPairs,
+  onOpenPair,
   styles,
   theme,
   layout,
@@ -468,6 +732,10 @@ export const PickerSlot = memo(function PickerSlot({
   cancellable: boolean;
   layoutToggle?: LayoutToggleControl | null;
   marks: Record<string, string>;
+  otherTarget?: AgentTarget | null;
+  fallbackHostId?: string;
+  recentPairs?: readonly RecentPair[];
+  onOpenPair?(pair: RecentPair): void;
   styles: SlotStyles;
   theme: Theme;
   layout: PluginScreenProps["layout"];
@@ -475,6 +743,20 @@ export const PickerSlot = memo(function PickerSlot({
   onPick(side: Side, picked: PickedConversation): void;
 }) {
   const { t } = useSplitTranslation();
+  const otherHostId =
+    otherTarget && fallbackHostId ? targetHostId(otherTarget, fallbackHostId) : (otherTarget?.hostId ?? null);
+  const otherWorkspaceId = useAgentByTarget(
+    otherHostId,
+    otherTarget?.agentId ?? null,
+    selectAgentWorkspaceId,
+  );
+  const defaultWorkspace = useMemo(
+    () =>
+      otherHostId && otherWorkspaceId
+        ? { hostId: otherHostId, workspaceId: otherWorkspaceId }
+        : null,
+    [otherHostId, otherWorkspaceId],
+  );
   const handlePick = useCallback(
     (picked: PickedConversation) => onPick(side, picked),
     [onPick, side],
@@ -509,11 +791,23 @@ export const PickerSlot = memo(function PickerSlot({
           ) : null}
         </View>
       </View>
+      {recentPairs && recentPairs.length > 0 && onOpenPair && fallbackHostId ? (
+        <RecentPairsBar
+          pairs={recentPairs}
+          fallbackHostId={fallbackHostId}
+          compact={layout.compact}
+          theme={theme}
+          onOpenPair={onOpenPair}
+        />
+      ) : null}
       <Suspense fallback={<SlotLoading theme={theme} styles={styles} />}>
         <ConversationPicker
           theme={theme}
           layout={layout}
           marks={marks}
+          defaultWorkspace={defaultWorkspace}
+          fromOtherPane={Boolean(defaultWorkspace)}
+          currentHostId={fallbackHostId}
           onPick={handlePick}
         />
       </Suspense>
@@ -525,6 +819,9 @@ export const PickerSlot = memo(function PickerSlot({
 export function SideTabs({
   active,
   slots,
+  leftRef,
+  rightRef,
+  preferAgentTitle,
   fallbackHostId,
   theme,
   styles,
@@ -533,6 +830,9 @@ export function SideTabs({
 }: {
   active: Side;
   slots: Slots;
+  leftRef?: AgentRef | null;
+  rightRef?: AgentRef | null;
+  preferAgentTitle?: boolean;
   fallbackHostId: string;
   theme: Theme;
   styles: SlotStyles;
@@ -541,6 +841,17 @@ export function SideTabs({
 }) {
   const { t } = useSplitTranslation();
   const stackTitle = t("slot.switchToStacked");
+  const [resolvedLeftRef, resolvedRightRef] = useAgentRefPair(
+    leftRef === undefined && slots.left ? targetHostId(slots.left, fallbackHostId) : null,
+    leftRef === undefined ? slots.left?.agentId : null,
+    rightRef === undefined && slots.right ? targetHostId(slots.right, fallbackHostId) : null,
+    rightRef === undefined ? slots.right?.agentId : null,
+  );
+  const refs = {
+    left: leftRef !== undefined ? leftRef : resolvedLeftRef,
+    right: rightRef !== undefined ? rightRef : resolvedRightRef,
+  };
+
   return (
     <View style={styles.tabs} accessibilityRole="tablist">
       {SIDES.map((side) => (
@@ -548,6 +859,8 @@ export function SideTabs({
           key={side}
           side={side}
           target={slots[side]}
+          agentRef={refs[side]}
+          preferAgentTitle={preferAgentTitle}
           fallbackHostId={fallbackHostId}
           active={active === side}
           theme={theme}
@@ -562,7 +875,7 @@ export function SideTabs({
         style={styles.tabToggleButton}
         onPress={onToggleStacked}
       >
-        <Icon name="Rows2" size={16} color={theme.colors.foregroundMuted} />
+        <Icon name="Rows2" size={ACTION_ICON_SIZE} color={theme.colors.foregroundMuted} />
       </Pressable>
     </View>
   );
@@ -571,6 +884,8 @@ export function SideTabs({
 function SideTab({
   side,
   target,
+  agentRef,
+  preferAgentTitle,
   fallbackHostId,
   active,
   theme,
@@ -579,6 +894,8 @@ function SideTab({
 }: {
   side: Side;
   target: AgentTarget | null;
+  agentRef: AgentRef | null;
+  preferAgentTitle?: boolean;
   fallbackHostId: string;
   active: boolean;
   theme: Theme;
@@ -586,7 +903,7 @@ function SideTab({
   onSelect(side: Side): void;
 }) {
   const { t } = useSplitTranslation();
-  const summary = useSummary(target, fallbackHostId);
+  const summary = useSummaryFromRef(agentRef, target, fallbackHostId, preferAgentTitle);
   const sideCap = tabLabel(t, side);
   const label = summary.title ?? t("slot.emptyTab", { side: sideCap });
   const hostOffline = target !== null && isHostOffline(summary.hostStatus);
