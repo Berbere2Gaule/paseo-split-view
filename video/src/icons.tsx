@@ -83,6 +83,14 @@ const PATHS: Record<string, ReactNode> = {
   ),
   arrowUp: (<><path d="m5 12 7-7 7 7" /><path d="M12 19V5" /></>),
   ellipsis: (<><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /><circle cx="5" cy="12" r="1" /></>),
+  gitBranch: (
+    <>
+      <line x1="6" x2="6" y1="3" y2="15" />
+      <circle cx="18" cy="6" r="3" />
+      <circle cx="6" cy="18" r="3" />
+      <path d="M18 9a9 9 0 0 1-9 9" />
+    </>
+  ),
   listTree: (
     <>
       <path d="M21 12h-8" /><path d="M21 6H8" /><path d="M21 18h-8" />

@@ -31,10 +31,12 @@ export const H = 900;
 export const SIDEBAR = 300;
 export const TOP = 36;
 export const DIV = 10;
+export const STACKED_DIV = 34;
 export const AREA_W = W - SIDEBAR; // 1140
 export const AREA_H = H - TOP; // 864
 export const HEADER = 46;
-export const BTN = 23;
+export const BTN = 26;
+export const BTN_GAP = 2;
 export const COMPOSER_H = 140;
 const WINDOW_CONTROLS_W = 138;
 
@@ -46,22 +48,22 @@ export interface Rect {
 }
 
 const halfW = (AREA_W - DIV) / 2;
-const halfH = (AREA_H - DIV) / 2;
+const halfH = (AREA_H - STACKED_DIV) / 2;
 /** Pane rectangles inside the split area. */
 export const PANE = {
   left: { x: 0, y: 0, w: halfW, h: AREA_H },
   right: { x: halfW + DIV, y: 0, w: halfW, h: AREA_H },
   top: { x: 0, y: 0, w: AREA_W, h: halfH },
-  bottom: { x: 0, y: halfH + DIV, w: AREA_W, h: halfH },
+  bottom: { x: 0, y: halfH + STACKED_DIV, w: AREA_W, h: halfH },
 } satisfies Record<string, Rect>;
 
 /** Centre of the seam controls, in screen coordinates (same in both layouts). */
 export const SEAM = { x: SIDEBAR + AREA_W / 2, y: TOP + AREA_H / 2 };
 
-/** Screen position of a header action button (0 = remove, 1 = open, 2 = maximize, 3 = read-only). */
+/** Screen position of a header action button (0 = remove, 1 = overflow/open, 2 = maximize, 3 = watch). */
 export function headerButton(rect: Rect, fromRight: number) {
   return {
-    x: SIDEBAR + rect.x + rect.w - 10 - BTN / 2 - fromRight * BTN,
+    x: SIDEBAR + rect.x + rect.w - 10 - BTN / 2 - fromRight * (BTN + BTN_GAP),
     y: TOP + rect.y + HEADER / 2,
   };
 }
@@ -376,6 +378,7 @@ export const CONVERSATIONS = {
     effort: "High",
     mode: "Auto mode",
     tokens: "211K / 1M",
+    linkedCount: 2,
     Chat: OAuthChat,
   },
   p99: {
@@ -387,6 +390,7 @@ export const CONVERSATIONS = {
     effort: "Medium",
     mode: "Auto-review",
     tokens: "231K / 828K",
+    linkedCount: 0,
     Chat: P99Chat,
   },
 } as const;
@@ -488,12 +492,14 @@ export function ConversationPane({
   s,
   readOnly,
   width,
+  hasOtherPane = true,
 }: {
   id: ConversationId;
   s: Strings;
-  /** 0 = full composer, 1 = read-only. */
+  /** 0 = full composer, 1 = watch mode. */
   readOnly: number;
   width: number;
+  hasOtherPane?: boolean;
 }) {
   const conv = CONVERSATIONS[id];
   const on = readOnly > 0.5;
@@ -527,7 +533,29 @@ export function ConversationPane({
             {conv.project} · {conv.host}
           </div>
         </div>
-        <div style={{ display: "flex", alignItems: "center" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: BTN_GAP }}>
+          {conv.linkedCount > 0 ? (
+            <span
+              style={{
+                height: 22,
+                padding: "0 6px",
+                borderRadius: 6,
+                background: C.surface2,
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 4,
+                fontSize: 11.5,
+                color: C.fg,
+                marginRight: 2,
+              }}
+            >
+              <Dot color={C.accent} size={6} />
+              <span style={{ color: C.muted, display: "inline-flex" }}>
+                <Icon name="gitBranch" size={13} />
+              </span>
+              {conv.linkedCount}
+            </span>
+          ) : null}
           <span
             style={{
               height: BTN,
@@ -545,10 +573,10 @@ export function ConversationPane({
             }}
           >
             <Icon name="eye" size={15} />
-            {on ? <span style={{ opacity: labelOpacity }}>{s.readOnly}</span> : null}
+            {on ? <span style={{ opacity: labelOpacity }}>{s.watchMode}</span> : null}
           </span>
           {button("maximize")}
-          {button("open")}
+          {button(hasOtherPane ? "ellipsis" : "open")}
           {button("x")}
         </div>
       </div>
@@ -588,10 +616,13 @@ export function Picker({ s }: { s: Strings }) {
         }}
       >
         <Icon name="listTree" size={14} />
-        <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
+        <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 1 }}>
           <span style={{ color: C.fg, fontSize: 13 }}>{s.picker.title}</span>
-          <span style={{ fontSize: 12 }}>{s.picker.forRight}</span>
+          <span style={{ ...ellipsis, fontSize: 12 }}>{s.picker.compareSub}</span>
         </div>
+        <span style={{ width: BTN, height: BTN, display: "inline-flex", alignItems: "center", justifyContent: "center", color: C.muted }}>
+          <Icon name="x" size={15} />
+        </span>
       </div>
       <div style={{ margin: "12px 12px 4px", height: 36, display: "flex", gap: 6, flexShrink: 0 }}>
         <div
@@ -624,6 +655,20 @@ export function Picker({ s }: { s: Strings }) {
           }}
         >
           <Icon name="settings2" size={15} />
+        </div>
+        <div
+          style={{
+            width: 36,
+            borderRadius: 8,
+            border: `1px solid ${C.border}`,
+            background: C.surface1,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            color: C.muted,
+          }}
+        >
+          <Icon name="plus" size={15} />
         </div>
       </div>
       <div style={{ padding: 12, display: "flex", flexDirection: "column", gap: 2 }}>
@@ -694,9 +739,9 @@ export function ScreenTopBar({ title }: { title: string }) {
 export const SPLIT_BUTTON = { x: W - WINDOW_CONTROLS_W - 52 - 136, y: 4, w: 136, h: 28 };
 export const MENU = { right: SPLIT_BUTTON.x + SPLIT_BUTTON.w, top: TOP + 4, w: 370, item: 36, sep: 9, pad: 4 };
 
-/** Centre y of a menu entry: 0 left, 1 right, 2 top, 3 bottom, 4 pane. */
+/** Centre y of a menu entry: 0 compare, 1 left, 2 right, 3 top, 4 bottom, 5 pane. */
 export function menuItemY(index: number) {
-  const seps = index >= 4 ? 2 : index >= 2 ? 1 : 0;
+  const seps = index >= 5 ? 3 : index >= 3 ? 2 : index >= 1 ? 1 : 0;
   return MENU.top + 1 + MENU.pad + index * MENU.item + seps * MENU.sep + MENU.item / 2;
 }
 
@@ -814,13 +859,15 @@ export function WorkspaceView({ s, buttonPressed, menu, hoverItem }: { s: String
             transform: `translateY(${(1 - menu) * -6}px)`,
           }}
         >
-          {item(0, "panelLeft", s.menu.left)}
-          {item(1, "panelRight", s.menu.right)}
+          {item(0, "columns2", s.menu.compare)}
           {sep}
-          {item(2, "panelTop", s.menu.top)}
-          {item(3, "panelBottom", s.menu.bottom)}
+          {item(1, "panelLeft", s.menu.left)}
+          {item(2, "panelRight", s.menu.right)}
           {sep}
-          {item(4, "panelRightOpen", s.menu.pane)}
+          {item(3, "panelTop", s.menu.top)}
+          {item(4, "panelBottom", s.menu.bottom)}
+          {sep}
+          {item(5, "panelRightOpen", s.menu.pane)}
         </div>
       ) : null}
     </div>

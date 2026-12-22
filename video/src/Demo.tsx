@@ -24,6 +24,7 @@ import {
   Sidebar,
   SIDEBAR,
   SPLIT_BUTTON,
+  STACKED_DIV,
   TOP,
   W,
   WorkspaceView,
@@ -95,8 +96,8 @@ function cursorAt(frame: number, keys: Array<[number, number, number]>) {
 const button = { x: SPLIT_BUTTON.x + SPLIT_BUTTON.w / 2, y: SPLIT_BUTTON.y + SPLIT_BUTTON.h / 2 };
 const menuLeft = { x: MENU.right - MENU.w + 110, y: menuItemY(0) };
 const pickerRow = { x: SIDEBAR + PANE.right.x + 170, y: TOP + PICKER_ROW0 + PICKER_ROW_H * 1.5 };
-// Seam pill buttons (client/divider.tsx): 24 px, 2 px apart.
-const SEAM_BTN = 24;
+// Seam pill buttons (client/divider.tsx): 26 px desktop, 2 px apart, 15 px icons.
+const SEAM_BTN = 26;
 const swapButton = { x: SEAM.x, y: SEAM.y - (SEAM_BTN + 2) / 2 };
 const layoutButton = { x: SEAM.x, y: SEAM.y + (SEAM_BTN + 2) / 2 };
 const eye = headerButton(PANE.left, 3);
@@ -146,8 +147,9 @@ function SeamControls({
         gap: 2,
         padding: 2,
         borderRadius: SEAM_BTN / 2 + 2,
-        background: C.surface1,
+        background: C.surface0,
         border: `1px solid ${C.border}`,
+        boxShadow: "0 1px 4px rgba(0,0,0,0.28)",
         color: C.muted,
         opacity,
         zIndex: 20,
@@ -165,7 +167,7 @@ function SeamControls({
             justifyContent: "center",
           }}
         >
-          <Icon name={b.icon} size={12} stroke={2} />
+          <Icon name={b.icon} size={15} stroke={1.8} />
         </span>
       ))}
     </div>
@@ -234,15 +236,12 @@ export function Demo({ lang, still = false }: { lang: Lang; still?: boolean }) {
           <div style={{ position: "absolute", left: SIDEBAR, top: 0, width: AREA_W, height: H, opacity: toSplit }}>
             <ScreenTopBar title={s.splitView} />
             <div style={{ position: "absolute", left: 0, top: TOP, width: AREA_W, height: AREA_H, overflow: "hidden" }}>
-              {/* Dividers: vertical side by side, horizontal when stacked */}
+              {/* Dividers: vertical side by side (10 px), horizontal when stacked (34 px reserved band) */}
               <div style={{ position: "absolute", left: PANE.left.w + DIV / 2, top: 0, width: 1, height: AREA_H, background: C.border, opacity: 1 - layoutP }} />
-              <div style={{ position: "absolute", left: 0, top: PANE.top.h + DIV / 2, width: AREA_W, height: 1, background: C.border, opacity: layoutP }} />
-              {/* Divider grip, mostly hidden by the seam controls */}
-              <div style={{ position: "absolute", left: PANE.left.w + DIV / 2 - 2, top: AREA_H / 2 - 18, width: 4, height: 36, borderRadius: 2, background: C.muted, opacity: 0.35 * (1 - layoutP) }} />
-              <div style={{ position: "absolute", left: AREA_W / 2 - 18, top: PANE.top.h + DIV / 2 - 2, width: 36, height: 4, borderRadius: 2, background: C.muted, opacity: 0.35 * layoutP }} />
+              <div style={{ position: "absolute", left: 0, top: PANE.top.h + STACKED_DIV / 2, width: AREA_W, height: 1, background: C.border, opacity: layoutP }} />
 
               <div style={paneBox(oauthRect, 2, 1 - swapDepth)}>
-                <ConversationPane id="oauth" s={s} readOnly={0} width={oauthRect.w} />
+                <ConversationPane id="oauth" s={s} readOnly={0} width={oauthRect.w} hasOtherPane={picked > 0.5} />
               </div>
 
               <div style={paneBox(p99Rect, 1, 1 - swapDepth)}>
@@ -253,7 +252,7 @@ export function Demo({ lang, still = false }: { lang: Lang; still?: boolean }) {
                 ) : null}
                 {picked > 0 ? (
                   <div style={{ position: "absolute", inset: 0, opacity: picked }}>
-                    <ConversationPane id="p99" s={s} readOnly={readOnly} width={p99Rect.w} />
+                    <ConversationPane id="p99" s={s} readOnly={readOnly} width={p99Rect.w} hasOtherPane />
                   </div>
                 ) : null}
               </div>

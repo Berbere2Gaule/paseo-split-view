@@ -17,10 +17,10 @@ export interface Strings {
   ago: Six;
   /** Agent titles, shown as the picker preview line. */
   agentTitles: Six;
-  readOnly: string;
+  watchMode: string;
   composerPlaceholder: string;
-  menu: { left: string; right: string; top: string; bottom: string; pane: string };
-  picker: { title: string; forRight: string; search: string; markLeft: string };
+  menu: { compare: string; left: string; right: string; top: string; bottom: string; pane: string };
+  picker: { title: string; compareSub: string; search: string; markLeft: string };
   oauth: { prompt: string; tool: string; answer: string; bullets: [string, string, string]; worked: string };
   p99: {
     prompt: string;
@@ -59,18 +59,19 @@ export const STRINGS: Record<Lang, Strings> = {
       "Raise the pool size to 50",
       "Cover burst and refill cases",
     ],
-    readOnly: "Read-only",
+    watchMode: "Watch",
     composerPlaceholder: "Message the agent, mention @files, or use /commands and /skills",
     menu: {
-      left: "Send to the left",
-      right: "Send to the right",
-      top: "Send to the top",
-      bottom: "Send to the bottom",
+      compare: "Compare…",
+      left: "Send left",
+      right: "Send right",
+      top: "Send top",
+      bottom: "Send bottom",
       pane: "Show another conversation in this workspace…",
     },
     picker: {
       title: "Choose a conversation",
-      forRight: "For the right side",
+      compareSub: "Compare with “Fix OAuth token refresh race”",
       search: "Search workspace, project, device, or message",
       markLeft: "on the left",
     },
@@ -99,10 +100,10 @@ export const STRINGS: Record<Lang, Strings> = {
       worked: "Worked for 4m 8s",
     },
     captions: [
-      "Send any conversation to the split view",
-      "Pick the second one, from any workspace or device",
-      "Swap the two sides in one click",
-      "Read-only: hide the composer of a conversation you just follow",
+      "Compare any conversation in Split view",
+      "Pick a second one — or start a new one — from any device",
+      "Swap sides, follow subagents, or forward replies",
+      "Watch mode: hide the composer without missing alerts",
       "Side by side or stacked, on desktop, tablet and phone",
     ],
     outroTitle: "Split view for Paseo",
@@ -129,18 +130,19 @@ export const STRINGS: Record<Lang, Strings> = {
       "Passer le pool à 50 connexions",
       "Couvrir les cas de rafale",
     ],
-    readOnly: "Lecture seule",
+    watchMode: "Suivi",
     composerPlaceholder: "Écrivez à l'agent, mentionnez des @fichiers ou utilisez les /commandes et /skills",
     menu: {
-      left: "Envoyer à gauche",
-      right: "Envoyer à droite",
-      top: "Envoyer en haut",
-      bottom: "Envoyer en bas",
+      compare: "Comparer…",
+      left: "À gauche",
+      right: "À droite",
+      top: "En haut",
+      bottom: "En bas",
       pane: "Afficher une autre conversation dans cet espace…",
     },
     picker: {
       title: "Choisir une conversation",
-      forRight: "Pour le côté droit",
+      compareSub: `Comparer avec «${nb}Corriger le refresh du jeton OAuth${nb}»`,
       search: "Rechercher un espace, projet, appareil ou message",
       markLeft: "à gauche",
     },
@@ -166,10 +168,10 @@ export const STRINGS: Record<Lang, Strings> = {
       worked: "A travaillé pendant 4m 8s",
     },
     captions: [
-      "Envoie n'importe quelle conversation dans la vue scindée",
-      "Choisis la seconde, de n'importe quel espace ou appareil",
-      "Échange les deux côtés en un clic",
-      `Lecture seule${nb}: masque le champ de saisie d'une conversation que tu suis`,
+      "Compare n'importe quelle conversation dans la vue scindée",
+      "Choisis la seconde — ou crée-en une — sur n'importe quel appareil",
+      "Échange les côtés, suis les sous-agents ou transfère une réponse",
+      `Mode suivi${nb}: masque la saisie sans manquer aucune alerte`,
       "Côte à côte ou empilées, sur ordinateur, tablette et téléphone",
     ],
     outroTitle: "Vue scindée pour Paseo",
