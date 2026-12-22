@@ -4,6 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+  applyForwardPrefix,
   assignAgent,
   buildProjectLabels,
   clampRatio,
@@ -12,6 +13,7 @@ import {
   COMPOSER_MODE_VALUES,
   composerPropFor,
   computeConversationLabels,
+  createSplitStoreCore,
   DEFAULT_COMPOSER_MODES,
   DEFAULT_ORIENTATION,
   DEFAULT_PICKER_PREFS,
@@ -21,10 +23,15 @@ import {
   extractLastAssistantMessage,
   fold,
   formatProviderName,
+  isPairPinned,
+  MAX_PINNED_PAIRS,
   MAX_RATIO,
   MAX_RECENT_PAIRS,
   mergeHydratedLayout,
+  MIN_PANE_WIDTH_NARROW,
+  MIN_PANE_WIDTH_WIDE,
   MIN_RATIO,
+  minPaneWidthForSize,
   nextComposerMode,
   normalizeSavedGroupBy,
   normalizeTarget,
@@ -39,11 +46,13 @@ import {
   samePickerPrefs,
   sameRatios,
   sameRecentPairs,
+  shouldCaptureUndo,
   sidePlacement,
   sameTarget,
   startCompareSession,
   targetHostId,
   targetKey,
+  togglePinnedPair,
   withAgent,
 } from "../shared/logic.ts";
 
@@ -400,6 +409,7 @@ test("mergeHydratedLayout merges per-side without dropping untouched saved slot"
     composer: DEFAULT_COMPOSER_MODES,
     prefs: DEFAULT_PICKER_PREFS,
     recentPairs: [],
+    pinnedPairs: [],
   };
   const saved = {
     ...baseLayout,
@@ -423,6 +433,7 @@ test("mergeHydratedLayout merges per-side without dropping untouched saved slot"
     rightComposer: false,
     prefs: false,
     recentPairs: false,
+    pinnedPairs: false,
   };
 
   const merged = mergeHydratedLayout(current, saved, dirty, "h1");
@@ -531,4 +542,140 @@ test("normalizeSavedGroupBy migrates legacy workspace value to project", () => {
   assert.equal(normalizeSavedGroupBy("project"), "project");
   assert.equal(normalizeSavedGroupBy("host"), "host");
   assert.equal(normalizeSavedGroupBy("unknown"), "none");
+});
+
+test("minPaneWidthForSize unlocks dragging on narrow tablets while keeping wide minimum", () => {
+  assert.equal(minPaneWidthForSize(620), MIN_PANE_WIDTH_NARROW);
+  assert.equal(minPaneWidthForSize(719), MIN_PANE_WIDTH_NARROW);
+  assert.equal(minPaneWidthForSize(720), MIN_PANE_WIDTH_WIDE);
+  assert.equal(minPaneWidthForSize(1200), MIN_PANE_WIDTH_WIDE);
+  assert.equal(minPaneWidthForSize(0), MIN_PANE_WIDTH_WIDE);
+  // On a 620px tablet with a 16px touch divider, 220px min allows resizing down to ~0.364 instead of locking at 0.5.
+  assert.ok(clampRatioForSize(0.3, 620, minPaneWidthForSize(620), 16) < 0.4);
+});
+
+test("togglePinnedPair and isPairPinned match regardless of side order and cap length", () => {
+  const a = { agentId: "a", hostId: "h1" };
+  const b = { agentId: "b", hostId: "h1" };
+  const c = { agentId: "c", hostId: "h2" };
+  const d = { agentId: "d", hostId: "h2" };
+  const e = { agentId: "e", hostId: "h1" };
+
+  let pinned = togglePinnedPair([], a, b, "h1");
+  assert.equal(pinned.length, 1);
+  assert.equal(isPairPinned(pinned, a, b, "h1"), true);
+  assert.equal(isPairPinned(pinned, b, a, "h1"), true);
+
+  // Toggling with reversed order unpins cleanly.
+  assert.deepEqual(togglePinnedPair(pinned, b, a, "h1"), []);
+
+  // Caps at MAX_PINNED_PAIRS keeping newest pins.
+  pinned = togglePinnedPair(pinned, a, c, "h1");
+  pinned = togglePinnedPair(pinned, a, d, "h1");
+  pinned = togglePinnedPair(pinned, a, e, "h1");
+  assert.equal(pinned.length, MAX_PINNED_PAIRS);
+  assert.equal(isPairPinned(pinned, a, e, "h1"), true);
+  assert.equal(isPairPinned(pinned, a, b, "h1"), false);
+});
+
+test("shouldCaptureUndo triggers only when an existing conversation is dropped or replaced", () => {
+  const a = { agentId: "a", hostId: "h1" };
+  const b = { agentId: "b", hostId: "h1" };
+  const c = { agentId: "c", hostId: "h2" };
+
+  // Filling an empty side or swapping drops nothing.
+  assert.equal(shouldCaptureUndo({ left: a, right: null }, { left: a, right: b }, "h1"), false);
+  assert.equal(shouldCaptureUndo({ left: a, right: b }, { left: b, right: a }, "h1"), false);
+  // Shifting A to empty right while placing C on left drops nothing.
+  assert.equal(shouldCaptureUndo({ left: a, right: null }, { left: c, right: a }, "h1"), false);
+  // Removing or overwriting captures undo.
+  assert.equal(shouldCaptureUndo({ left: a, right: b }, { left: null, right: b }, "h1"), true);
+  assert.equal(shouldCaptureUndo({ left: a, right: b }, { left: c, right: b }, "h1"), true);
+});
+
+test("applyForwardPrefix swaps, toggles, and preserves manual edits cleanly", () => {
+  const p1 = "Critique:\n\n";
+  const p2 = "Summarize:\n\n";
+  const body = "Here is the architecture plan.";
+
+  const withP1 = applyForwardPrefix(body, null, p1);
+  assert.equal(withP1, `${p1}${body}`);
+  // Switching to p2 replaces p1 without duplicating.
+  const withP2 = applyForwardPrefix(withP1, p1, p2);
+  assert.equal(withP2, `${p2}${body}`);
+  // Toggling off restores the body.
+  assert.equal(applyForwardPrefix(withP2, p2, null), body);
+  // Idempotent if prefix already present.
+  assert.equal(applyForwardPrefix(withP2, null, p2), withP2);
+});
+
+test("createSplitStoreCore integration: pre-hydration merge, revision conflict, undo, and pinned pairs", () => {
+  const events = [];
+  const store = createSplitStoreCore((changes) => events.push(changes));
+  const a = { agentId: "a", hostId: "pc" };
+  const b = { agentId: "b", hostId: "vps" };
+  const c = { agentId: "c", hostId: "vps" };
+
+  const baseSaved = {
+    left: "a",
+    leftHost: "pc",
+    right: "b",
+    rightHost: "vps",
+    ratio: 0.4,
+    verticalRatio: 0.6,
+    orientation: "horizontal",
+    leftComposer: "watch",
+    rightComposer: "full",
+    groupBy: "project",
+    sortBy: "recent",
+    showSubagents: true,
+    showPreview: true,
+    showTimestamps: true,
+    recentPairs: [{ left: "a", leftHost: "pc", right: "b", rightHost: "vps" }],
+    pinnedPairs: [{ left: "a", leftHost: "pc", right: "b", rightHost: "vps" }],
+  };
+
+  // 1. User places C on right BEFORE settings finish hydrating.
+  store.assignSlot("right", c, "pc");
+  assert.equal(store.isHydrated(), false);
+  assert.equal(store.getUndoSnapshot(), null);
+
+  // 2. Hydration arrives: preserves local right=C while restoring untouched left=A (watch), ratios, and pinnedPairs.
+  store.hydrate(baseSaved);
+  assert.equal(store.isHydrated(), true);
+  assert.deepEqual(store.getSlots(), { left: a, right: c });
+  assert.deepEqual(store.getComposerModes(), { left: "watch", right: "full" });
+  assert.deepEqual(store.getRatios(), { horizontal: 0.4, vertical: 0.6 });
+  assert.equal(store.getPinnedPairs().length, 1);
+  assert.equal(store.matchesSaved(baseSaved), false);
+
+  // 3. Clearing left (×) captures Undo snapshot with A in watch mode; undoing restores it cleanly.
+  store.assignSlot("left", null, "pc");
+  assert.deepEqual(store.getSlots(), { left: null, right: c });
+  assert.ok(store.getUndoSnapshot());
+  assert.equal(store.undoLastChange("pc"), true);
+  assert.deepEqual(store.getSlots(), { left: a, right: c });
+  assert.deepEqual(store.getComposerModes(), { left: "watch", right: "full" });
+  assert.equal(store.getUndoSnapshot(), null);
+
+  // 4. Pinning current pair (A + C) updates persisted payload and matchesSaved round-trips cleanly.
+  assert.equal(store.togglePinPair(a, c, "pc"), true);
+  assert.equal(store.getPinnedPairs().length, 2);
+  const savedPayload = store.toSettingsPayload();
+  assert.equal(store.matchesSaved(savedPayload), true);
+  store.clearDirtyFlags();
+
+  // 5. Revision conflict reload: local ratio edit is preserved while remote orientation update is adopted.
+  store.setRatio(0.35, "horizontal");
+  store.reconcileReloaded({ ...savedPayload, ratio: 0.55, orientation: "vertical" });
+  assert.equal(store.getRatios().horizontal, 0.35);
+  assert.equal(store.getOrientation(), "vertical");
+
+  // 6. Swapping dismisses any pending undo snapshot.
+  store.assignSlot("right", b, "pc");
+  assert.ok(store.getUndoSnapshot());
+  store.swapSlotsAndModes();
+  assert.equal(store.getUndoSnapshot(), null);
+  assert.deepEqual(store.getSlots(), { left: b, right: a });
+  assert.ok(events.length > 0);
 });

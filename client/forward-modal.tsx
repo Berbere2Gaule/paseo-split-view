@@ -25,6 +25,7 @@ import {
   useHostInfo,
 } from "./status";
 import {
+  applyForwardPrefix,
   extractLastAssistantMessage,
   setComposerMode,
   sidePlacement,
@@ -118,9 +119,33 @@ function ForwardAnswerModalBody({
 
   const [loading, setLoading] = useState(true);
   const [text, setText] = useState("");
+  const [activePreset, setActivePreset] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+
+  const presets = useMemo(
+    () =>
+      [
+        { id: "critique", label: t("forward.presetCritique"), prefix: t("forward.prefixCritique") },
+        { id: "summarize", label: t("forward.presetSummarize"), prefix: t("forward.prefixSummarize") },
+        { id: "continue", label: t("forward.presetContinue"), prefix: t("forward.prefixContinue") },
+      ] as const,
+    [t],
+  );
+
+  const handleTogglePreset = useCallback(
+    (presetId: string) => {
+      const prevPreset = presets.find((p) => p.id === activePreset) ?? null;
+      const nextId = activePreset === presetId ? null : presetId;
+      const nextPreset = nextId ? (presets.find((p) => p.id === nextId) ?? null) : null;
+      setText((currentText) =>
+        applyForwardPrefix(currentText, prevPreset?.prefix ?? null, nextPreset?.prefix ?? null),
+      );
+      setActivePreset(nextId);
+    },
+    [activePreset, presets],
+  );
 
   const styles = useMemo(
     () => ({
@@ -153,6 +178,32 @@ function ForwardAnswerModalBody({
         color: theme.colors.foregroundMuted,
         fontSize: theme.fontSize?.sm ?? 13,
         flexShrink: 1,
+      },
+      presetRow: {
+        flexDirection: "row" as const,
+        flexWrap: "wrap" as const,
+        gap: 6,
+        marginBottom: 8,
+      },
+      presetChip: {
+        paddingHorizontal: 9,
+        paddingVertical: 4,
+        borderRadius: 999,
+        borderWidth: 1,
+        borderColor: theme.colors.border,
+        backgroundColor: theme.colors.surface1,
+      },
+      presetChipActive: {
+        borderColor: theme.colors.accent,
+        backgroundColor: theme.colors.surface2,
+      },
+      presetText: {
+        color: theme.colors.foregroundMuted,
+        fontSize: Math.max(11, (theme.fontSize?.sm ?? 12) - 1),
+      },
+      presetTextActive: {
+        color: theme.colors.accent,
+        fontSize: Math.max(11, (theme.fontSize?.sm ?? 12) - 1),
       },
       editor: {
         minHeight: 130,
@@ -232,6 +283,7 @@ function ForwardAnswerModalBody({
     }
     let cancelled = false;
     setLoading(true);
+    setActivePreset(null);
     setLoadError(null);
     setActionError(null);
 
@@ -337,6 +389,24 @@ function ForwardAnswerModalBody({
         <Text style={styles.muted}>{loadError}</Text>
       ) : (
         <>
+          <View style={styles.presetRow}>
+            {presets.map((preset) => {
+              const active = activePreset === preset.id;
+              return (
+                <Pressable
+                  key={preset.id}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  style={[styles.presetChip, active ? styles.presetChipActive : null]}
+                  onPress={() => handleTogglePreset(preset.id)}
+                >
+                  <Text style={active ? styles.presetTextActive : styles.presetText}>
+                    {preset.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
           <Input
             value={text}
             onChangeText={setText}
@@ -372,15 +442,25 @@ function ForwardAnswerModalBody({
               <Pressable
                 accessibilityRole="button"
                 disabled={!canAct}
-                style={[styles.secondaryBtn, !canAct ? styles.disabled : null]}
+                style={[
+                  !canInsertDraft ? styles.primaryBtn : styles.secondaryBtn,
+                  !canAct ? styles.disabled : null,
+                ]}
                 onPress={() => void handleSendQueued()}
               >
                 {sending ? (
-                  <ActivityIndicator size="small" color={theme.colors.foreground} />
+                  <ActivityIndicator
+                    size="small"
+                    color={!canInsertDraft ? theme.colors.accentForeground : theme.colors.foreground}
+                  />
                 ) : (
-                  <Icon name="Send" size={14} color={theme.colors.foreground} />
+                  <Icon
+                    name="Send"
+                    size={14}
+                    color={!canInsertDraft ? theme.colors.accentForeground : theme.colors.foreground}
+                  />
                 )}
-                <Text style={styles.secondaryBtnText}>
+                <Text style={!canInsertDraft ? styles.primaryBtnText : styles.secondaryBtnText}>
                   {sending ? t("forward.sending") : t("forward.sendQueued")}
                 </Text>
               </Pressable>
@@ -391,7 +471,7 @@ function ForwardAnswerModalBody({
                 accessibilityRole="button"
                 disabled={!canAct}
                 style={[
-                  !canInsertDraft ? styles.primaryBtn : styles.secondaryBtn,
+                  !canInsertDraft && !canSendQueued ? styles.primaryBtn : styles.secondaryBtn,
                   !canAct ? styles.disabled : null,
                 ]}
                 onPress={() => void handleCopy()}
@@ -399,9 +479,19 @@ function ForwardAnswerModalBody({
                 <Icon
                   name="Copy"
                   size={14}
-                  color={!canInsertDraft ? theme.colors.accentForeground : theme.colors.foreground}
+                  color={
+                    !canInsertDraft && !canSendQueued
+                      ? theme.colors.accentForeground
+                      : theme.colors.foreground
+                  }
                 />
-                <Text style={!canInsertDraft ? styles.primaryBtnText : styles.secondaryBtnText}>
+                <Text
+                  style={
+                    !canInsertDraft && !canSendQueued
+                      ? styles.primaryBtnText
+                      : styles.secondaryBtnText
+                  }
+                >
                   {t("forward.copy")}
                 </Text>
               </Pressable>

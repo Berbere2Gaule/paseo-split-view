@@ -212,6 +212,26 @@ export default function contribute(client: PluginClientContext) {
       icon: "ListTree",
       context: "global",
     }),
+    client.addAction({
+      id: "focus-other",
+      title: messages.message("actions.focusOther"),
+      icon: "ArrowLeftRight",
+      context: "global",
+    }),
+    client.addKeybinding({ action: "focus-other", combo: "Mod+Shift+O", when: { scope: SCOPE } }),
+    client.addAction({
+      id: "broadcast",
+      title: messages.message("actions.broadcast"),
+      icon: "Send",
+      context: "global",
+    }),
+    client.addKeybinding({ action: "broadcast", combo: "Mod+Shift+Y", when: { scope: SCOPE } }),
+    client.addAction({
+      id: "undo",
+      title: messages.message("actions.undo"),
+      icon: "Undo2",
+      context: "global",
+    }),
   );
 
   const headerButtons = registerHeaderButtons(client, { compare, send, pickFor });

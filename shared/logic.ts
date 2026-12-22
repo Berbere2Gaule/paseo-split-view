@@ -1,6 +1,16 @@
 export const MIN_RATIO = 0.2;
 export const MAX_RATIO = 0.8;
 export const DEFAULT_RATIO = 0.5;
+export const MIN_PANE_WIDTH_WIDE = 300;
+export const MIN_PANE_WIDTH_NARROW = 220;
+export const NARROW_HORIZONTAL_THRESHOLD = 720;
+
+/** Uses a tighter minimum pane width on narrow tablets/windows so dragging stays unlocked. */
+export function minPaneWidthForSize(width: number): number {
+  return width > 0 && width < NARROW_HORIZONTAL_THRESHOLD
+    ? MIN_PANE_WIDTH_NARROW
+    : MIN_PANE_WIDTH_WIDE;
+}
 
 export interface SplitRatios {
   horizontal: number;
@@ -293,6 +303,7 @@ export interface HydrationDirtyFlags {
   readonly rightComposer: boolean;
   readonly prefs: boolean;
   readonly recentPairs: boolean;
+  readonly pinnedPairs: boolean;
 }
 
 export interface HydratableLayout {
@@ -303,6 +314,7 @@ export interface HydratableLayout {
   readonly composer: ComposerModes;
   readonly prefs: PickerPrefs;
   readonly recentPairs: readonly RecentPair[];
+  readonly pinnedPairs: readonly RecentPair[];
 }
 
 /**
@@ -341,6 +353,8 @@ export function mergeHydratedLayout(
       )
     : saved.recentPairs;
 
+  const mergedPinned = dirty.pinnedPairs ? current.pinnedPairs : saved.pinnedPairs;
+
   return {
     left,
     right,
@@ -352,6 +366,7 @@ export function mergeHydratedLayout(
     composer: { left: leftComposer, right: rightComposer },
     prefs: dirty.prefs ? current.prefs : saved.prefs,
     recentPairs: mergedRecent,
+    pinnedPairs: mergedPinned,
   };
 }
 
@@ -651,6 +666,83 @@ export interface RecentPair {
 }
 
 export const MAX_RECENT_PAIRS = 3;
+export const MAX_PINNED_PAIRS = 3;
+
+export function isPairPinned(
+  pinned: readonly RecentPair[],
+  left: AgentTarget | null,
+  right: AgentTarget | null,
+  fallbackHostId?: string,
+): boolean {
+  const normLeft = normalizeTarget(left);
+  const normRight = normalizeTarget(right);
+  if (!normLeft || !normRight) return false;
+  const candidate: RecentPair = { left: normLeft, right: normRight };
+  return pinned.some((entry) => samePairMembers(entry, candidate, fallbackHostId));
+}
+
+/**
+ * Toggles a complete pair in the pinned list (order-independent). Adding a new pin prepends it
+ * and caps at MAX_PINNED_PAIRS so pinning never silently fails.
+ */
+export function togglePinnedPair(
+  pinned: readonly RecentPair[],
+  left: AgentTarget | null,
+  right: AgentTarget | null,
+  fallbackHostId?: string,
+): readonly RecentPair[] {
+  const normLeft = normalizeTarget(left);
+  const normRight = normalizeTarget(right);
+  if (!normLeft || !normRight) return pinned;
+  if (sameTarget(normLeft, normRight, fallbackHostId)) return pinned;
+  const candidate: RecentPair = { left: normLeft, right: normRight };
+  const exists = pinned.some((entry) => samePairMembers(entry, candidate, fallbackHostId));
+  if (exists) {
+    return pinned.filter((entry) => !samePairMembers(entry, candidate, fallbackHostId));
+  }
+  return [candidate, ...pinned].slice(0, MAX_PINNED_PAIRS);
+}
+
+export interface UndoSnapshot {
+  readonly id: number;
+  readonly left: AgentTarget | null;
+  readonly right: AgentTarget | null;
+  readonly composer: ComposerModes;
+}
+
+/**
+ * Returns true when transitioning from `prev` to `next` drops or overwrites at least one
+ * previously open conversation (i.e. not a pure swap or filling an empty side).
+ */
+export function shouldCaptureUndo(
+  prev: Slots,
+  next: Slots,
+  fallbackHostId?: string,
+): boolean {
+  const kept = (target: AgentTarget | null) =>
+    !target ||
+    sameTarget(next.left, target, fallbackHostId) ||
+    sameTarget(next.right, target, fallbackHostId);
+  return !kept(prev.left) || !kept(prev.right);
+}
+
+/**
+ * Swaps or toggles a quick instruction prefix at the start of a forwarded reply without
+ * duplicating prefixes or clobbering manual edits to the body.
+ */
+export function applyForwardPrefix(
+  text: string,
+  previousPrefix: string | null,
+  nextPrefix: string | null,
+): string {
+  let body = text;
+  if (previousPrefix && body.startsWith(previousPrefix)) {
+    body = body.slice(previousPrefix.length);
+  }
+  if (!nextPrefix) return body;
+  if (body.startsWith(nextPrefix)) return body;
+  return `${nextPrefix}${body}`;
+}
 
 export function sameRecentPair(
   a: RecentPair,
@@ -725,4 +817,516 @@ export function extractLastAssistantMessage(
     if (trimmed) return trimmed;
   }
   return null;
+}
+
+export interface PersistedPairRecord {
+  readonly left: string;
+  readonly leftHost: string | null;
+  readonly right: string;
+  readonly rightHost: string | null;
+}
+
+export interface PersistedLayoutRecord {
+  readonly left: string | null;
+  readonly leftHost: string | null;
+  readonly right: string | null;
+  readonly rightHost: string | null;
+  readonly ratio: number;
+  readonly verticalRatio: number;
+  readonly orientation: SplitOrientation;
+  readonly leftComposer: ComposerMode;
+  readonly rightComposer: ComposerMode;
+  readonly groupBy: GroupBy;
+  readonly sortBy: SortBy;
+  readonly showSubagents: boolean;
+  readonly showPreview: boolean;
+  readonly showTimestamps: boolean;
+  readonly recentPairs: readonly PersistedPairRecord[];
+  readonly pinnedPairs: readonly PersistedPairRecord[];
+}
+
+export interface SplitStoreChanges {
+  readonly slots: boolean;
+  readonly ratios: boolean;
+  readonly orientation: boolean;
+  readonly composer: boolean;
+  readonly prefs: boolean;
+  readonly recentPairs: boolean;
+  readonly pinnedPairs: boolean;
+  readonly undo: boolean;
+  readonly loaded: boolean;
+}
+
+function parseSavedPairs(entries: readonly PersistedPairRecord[]): RecentPair[] {
+  const result: RecentPair[] = [];
+  for (const entry of entries) {
+    const left = normalizeTarget({ agentId: entry.left, hostId: entry.leftHost });
+    const right = normalizeTarget({ agentId: entry.right, hostId: entry.rightHost });
+    if (left && right && !sameTarget(left, right)) {
+      result.push({ left, right });
+    }
+  }
+  return result;
+}
+
+function serializePairs(pairs: readonly RecentPair[]): PersistedPairRecord[] {
+  return pairs.map((pair) => ({
+    left: pair.left.agentId,
+    leftHost: pair.left.hostId ?? null,
+    right: pair.right.agentId,
+    rightHost: pair.right.hostId ?? null,
+  }));
+}
+
+export function savedRecordToLayout(saved: PersistedLayoutRecord): HydratableLayout {
+  return {
+    left: saved.left ? normalizeTarget({ agentId: saved.left, hostId: saved.leftHost }) : null,
+    right: saved.right ? normalizeTarget({ agentId: saved.right, hostId: saved.rightHost }) : null,
+    ratios: {
+      horizontal: clampRatio(saved.ratio),
+      vertical: clampRatio(saved.verticalRatio),
+    },
+    orientation: saved.orientation,
+    composer: {
+      left: saved.leftComposer,
+      right: saved.rightComposer,
+    },
+    prefs: {
+      groupBy: saved.groupBy,
+      sortBy: saved.sortBy,
+      showSubagents: saved.showSubagents,
+      showPreview: saved.showPreview,
+      showTimestamps: saved.showTimestamps,
+    },
+    recentPairs: parseSavedPairs(saved.recentPairs),
+    pinnedPairs: parseSavedPairs(saved.pinnedPairs),
+  };
+}
+
+export function layoutToSavedRecord(state: HydratableLayout): PersistedLayoutRecord {
+  return {
+    left: state.left?.agentId ?? null,
+    leftHost: state.left?.hostId ?? null,
+    right: state.right?.agentId ?? null,
+    rightHost: state.right?.hostId ?? null,
+    ratio: state.ratios.horizontal,
+    verticalRatio: state.ratios.vertical,
+    orientation: state.orientation,
+    leftComposer: state.composer.left,
+    rightComposer: state.composer.right,
+    groupBy: state.prefs.groupBy,
+    sortBy: state.prefs.sortBy,
+    showSubagents: state.prefs.showSubagents,
+    showPreview: state.prefs.showPreview,
+    showTimestamps: state.prefs.showTimestamps,
+    recentPairs: serializePairs(state.recentPairs),
+    pinnedPairs: serializePairs(state.pinnedPairs),
+  };
+}
+
+export function layoutMatchesSavedRecord(
+  saved: PersistedLayoutRecord,
+  state: HydratableLayout,
+): boolean {
+  const parsed = savedRecordToLayout(saved);
+  return (
+    sameTarget(parsed.left, state.left) &&
+    sameTarget(parsed.right, state.right) &&
+    parsed.ratios.horizontal === state.ratios.horizontal &&
+    parsed.ratios.vertical === state.ratios.vertical &&
+    parsed.orientation === state.orientation &&
+    sameComposerModes(parsed.composer, state.composer) &&
+    samePickerPrefs(parsed.prefs, state.prefs) &&
+    sameRecentPairs(parsed.recentPairs, state.recentPairs) &&
+    sameRecentPairs(parsed.pinnedPairs, state.pinnedPairs)
+  );
+}
+
+/**
+ * Pure, React-free core state machine powering the split view store so hydration, conflict
+ * reconciliation, undo, and pinned pairs can be integration-tested directly under Node.
+ */
+export function createSplitStoreCore(onChange?: (changes: SplitStoreChanges) => void) {
+  const EMPTY_PAIRS: readonly RecentPair[] = [];
+  let slots: Slots = { left: null, right: null };
+  let ratios: SplitRatios = DEFAULT_RATIOS;
+  let orientation: SplitOrientation = DEFAULT_ORIENTATION;
+  let composer: ComposerModes = DEFAULT_COMPOSER_MODES;
+  let prefs: PickerPrefs = DEFAULT_PICKER_PREFS;
+  let recentPairs: readonly RecentPair[] = EMPTY_PAIRS;
+  let pinnedPairs: readonly RecentPair[] = EMPTY_PAIRS;
+  let state: HydratableLayout = {
+    left: null,
+    right: null,
+    ratios: DEFAULT_RATIOS,
+    orientation: DEFAULT_ORIENTATION,
+    composer: DEFAULT_COMPOSER_MODES,
+    prefs: DEFAULT_PICKER_PREFS,
+    recentPairs: EMPTY_PAIRS,
+    pinnedPairs: EMPTY_PAIRS,
+  };
+  let undoSnapshot: UndoSnapshot | null = null;
+  let undoSeq = 0;
+  let hydrated = false;
+  let dirty = {
+    left: false,
+    right: false,
+    horizontalRatio: false,
+    verticalRatio: false,
+    orientation: false,
+    leftComposer: false,
+    rightComposer: false,
+    prefs: false,
+    recentPairs: false,
+    pinnedPairs: false,
+  };
+
+  const emit = (changes: SplitStoreChanges) => {
+    if (
+      changes.slots ||
+      changes.ratios ||
+      changes.orientation ||
+      changes.composer ||
+      changes.prefs ||
+      changes.recentPairs ||
+      changes.pinnedPairs ||
+      changes.undo ||
+      changes.loaded
+    ) {
+      onChange?.(changes);
+    }
+  };
+
+  const applyState = (
+    next: HydratableLayout,
+    extra: { undo?: UndoSnapshot | null; loaded?: boolean } = {},
+  ) => {
+    const leftDiff = !sameTarget(next.left, slots.left);
+    const rightDiff = !sameTarget(next.right, slots.right);
+    const slotsChanged = leftDiff || rightDiff;
+    const ratiosChanged = !sameRatios(next.ratios, ratios);
+    const orientationChanged = next.orientation !== orientation;
+    const composerChanged = !sameComposerModes(next.composer, composer);
+    const prefsChanged = !samePickerPrefs(next.prefs, prefs);
+    const recentChanged = !sameRecentPairs(next.recentPairs, recentPairs);
+    const pinnedChanged = !sameRecentPairs(next.pinnedPairs, pinnedPairs);
+    const undoChanged = "undo" in extra && extra.undo !== undoSnapshot;
+    const loadedChanged = Boolean(extra.loaded);
+
+    if (slotsChanged) {
+      slots = {
+        left: leftDiff ? next.left : slots.left,
+        right: rightDiff ? next.right : slots.right,
+      };
+    }
+    if (ratiosChanged) ratios = next.ratios;
+    if (orientationChanged) orientation = next.orientation;
+    if (composerChanged) composer = next.composer;
+    if (prefsChanged) prefs = next.prefs;
+    if (recentChanged) recentPairs = next.recentPairs;
+    if (pinnedChanged) pinnedPairs = next.pinnedPairs;
+    if (undoChanged) undoSnapshot = extra.undo ?? null;
+
+    if (
+      slotsChanged ||
+      ratiosChanged ||
+      orientationChanged ||
+      composerChanged ||
+      prefsChanged ||
+      recentChanged ||
+      pinnedChanged
+    ) {
+      state = {
+        left: slots.left,
+        right: slots.right,
+        ratios,
+        orientation,
+        composer,
+        prefs,
+        recentPairs,
+        pinnedPairs,
+      };
+    }
+
+    emit({
+      slots: slotsChanged,
+      ratios: ratiosChanged,
+      orientation: orientationChanged,
+      composer: composerChanged,
+      prefs: prefsChanged,
+      recentPairs: recentChanged,
+      pinnedPairs: pinnedChanged,
+      undo: undoChanged,
+      loaded: loadedChanged,
+    });
+  };
+
+  const captureUndoIfNeeded = (
+    prevSlots: Slots,
+    prevComposer: ComposerModes,
+    nextSlots: Slots,
+    fallbackHostId?: string,
+  ): UndoSnapshot | null | undefined => {
+    if (!shouldCaptureUndo(prevSlots, nextSlots, fallbackHostId)) return undefined;
+    return {
+      id: ++undoSeq,
+      left: prevSlots.left,
+      right: prevSlots.right,
+      composer: { ...prevComposer },
+    };
+  };
+
+  return {
+    getState: () => state,
+    getSlots: () => slots,
+    getRatios: () => ratios,
+    getOrientation: () => orientation,
+    getComposerModes: () => composer,
+    getPickerPrefs: () => prefs,
+    getRecentPairs: () => recentPairs,
+    getPinnedPairs: () => pinnedPairs,
+    getUndoSnapshot: () => undoSnapshot,
+    isHydrated: () => hydrated,
+    getDirtyFlags: (): HydrationDirtyFlags => ({ ...dirty }),
+
+    clearDirtyFlags() {
+      dirty = {
+        left: false,
+        right: false,
+        horizontalRatio: false,
+        verticalRatio: false,
+        orientation: false,
+        leftComposer: false,
+        rightComposer: false,
+        prefs: false,
+        recentPairs: false,
+        pinnedPairs: false,
+      };
+    },
+
+    setSlots(nextSlots: Slots, fallbackHostId?: string, nextComposer?: ComposerModes, recordUndo = true) {
+      const left = normalizeTarget(nextSlots.left);
+      const right = normalizeTarget(nextSlots.right);
+      const prevSlots = slots;
+      const prevComposer = composer;
+      if (!sameTarget(left, slots.left, fallbackHostId)) dirty.left = true;
+      if (!sameTarget(right, slots.right, fallbackHostId)) dirty.right = true;
+      if (nextComposer) {
+        if (nextComposer.left !== composer.left) dirty.leftComposer = true;
+        if (nextComposer.right !== composer.right) dirty.rightComposer = true;
+      }
+      const nextRecent = recordRecentPair(recentPairs, left, right, fallbackHostId);
+      if (nextRecent !== recentPairs) dirty.recentPairs = true;
+      const captured = recordUndo
+        ? captureUndoIfNeeded(prevSlots, prevComposer, { left, right }, fallbackHostId)
+        : undefined;
+      applyState(
+        {
+          ...state,
+          left,
+          right,
+          ...(nextComposer ? { composer: nextComposer } : {}),
+          recentPairs: nextRecent,
+        },
+        captured !== undefined ? { undo: captured } : {},
+      );
+    },
+
+    assignSlot(side: Side, target: AgentTarget | null, fallbackHostId?: string): Slots {
+      const prevSlots = slots;
+      const prevComposer = composer;
+      const result = assignAgent(slots, composer, target, side, fallbackHostId);
+      if (!sameTarget(result.left, slots.left, fallbackHostId)) dirty.left = true;
+      if (!sameTarget(result.right, slots.right, fallbackHostId)) dirty.right = true;
+      if (result.composer.left !== composer.left) dirty.leftComposer = true;
+      if (result.composer.right !== composer.right) dirty.rightComposer = true;
+      const nextRecent = recordRecentPair(recentPairs, result.left, result.right, fallbackHostId);
+      if (nextRecent !== recentPairs) dirty.recentPairs = true;
+      const captured = captureUndoIfNeeded(
+        prevSlots,
+        prevComposer,
+        { left: result.left, right: result.right },
+        fallbackHostId,
+      );
+      applyState(
+        {
+          ...state,
+          left: result.left,
+          right: result.right,
+          composer: result.composer,
+          recentPairs: nextRecent,
+        },
+        captured !== undefined ? { undo: captured } : {},
+      );
+      return { left: result.left, right: result.right };
+    },
+
+    commitCompare(session: CompareSession, picked: AgentTarget, fallbackHostId?: string): boolean {
+      const prevSlots = slots;
+      const prevComposer = composer;
+      const committed = commitCompareSession(slots, composer, session, picked, fallbackHostId);
+      if (!committed) return false;
+      dirty.left = true;
+      dirty.right = true;
+      dirty.leftComposer = true;
+      dirty.rightComposer = true;
+      const nextRecent = recordRecentPair(
+        recentPairs,
+        committed.left,
+        committed.right,
+        fallbackHostId,
+      );
+      if (nextRecent !== recentPairs) dirty.recentPairs = true;
+      const captured = captureUndoIfNeeded(
+        prevSlots,
+        prevComposer,
+        { left: committed.left, right: committed.right },
+        fallbackHostId,
+      );
+      applyState(
+        {
+          ...state,
+          left: committed.left,
+          right: committed.right,
+          composer: committed.composer,
+          recentPairs: nextRecent,
+        },
+        captured !== undefined ? { undo: captured } : {},
+      );
+      return true;
+    },
+
+    openPair(pair: RecentPair, fallbackHostId?: string) {
+      this.setSlots({ left: pair.left, right: pair.right }, fallbackHostId);
+    },
+
+    swapSlotsAndModes() {
+      dirty.left = true;
+      dirty.right = true;
+      dirty.leftComposer = true;
+      dirty.rightComposer = true;
+      applyState(
+        {
+          ...state,
+          left: slots.right,
+          right: slots.left,
+          composer: { left: composer.right, right: composer.left },
+        },
+        { undo: null },
+      );
+    },
+
+    undoLastChange(fallbackHostId?: string): boolean {
+      const snap = undoSnapshot;
+      if (!snap) return false;
+      dirty.left = true;
+      dirty.right = true;
+      dirty.leftComposer = true;
+      dirty.rightComposer = true;
+      const nextRecent = recordRecentPair(recentPairs, snap.left, snap.right, fallbackHostId);
+      if (nextRecent !== recentPairs) dirty.recentPairs = true;
+      applyState(
+        {
+          ...state,
+          left: snap.left,
+          right: snap.right,
+          composer: snap.composer,
+          recentPairs: nextRecent,
+        },
+        { undo: null },
+      );
+      return true;
+    },
+
+    dismissUndo() {
+      if (!undoSnapshot) return;
+      applyState(state, { undo: null });
+    },
+
+    togglePinPair(left: AgentTarget | null, right: AgentTarget | null, fallbackHostId?: string): boolean {
+      const nextPinned = togglePinnedPair(pinnedPairs, left, right, fallbackHostId);
+      if (nextPinned === pinnedPairs) return false;
+      dirty.pinnedPairs = true;
+      const nowPinned = isPairPinned(nextPinned, left, right, fallbackHostId);
+      applyState({ ...state, pinnedPairs: nextPinned });
+      return nowPinned;
+    },
+
+    setRatio(ratio: number, axis: SplitOrientation = orientation) {
+      if (axis === "horizontal") dirty.horizontalRatio = true;
+      else dirty.verticalRatio = true;
+      applyState({ ...state, ratios: { ...ratios, [axis]: clampRatio(ratio) } });
+    },
+
+    setOrientation(next: SplitOrientation) {
+      dirty.orientation = true;
+      applyState({ ...state, orientation: next });
+    },
+
+    setComposerMode(side: Side, mode: ComposerMode) {
+      if (side === "left") dirty.leftComposer = true;
+      else dirty.rightComposer = true;
+      applyState({ ...state, composer: { ...composer, [side]: mode } });
+    },
+
+    setPickerPrefs(changes: Partial<PickerPrefs>) {
+      dirty.prefs = true;
+      applyState({ ...state, prefs: { ...prefs, ...changes } });
+    },
+
+    hydrate(saved: PersistedLayoutRecord) {
+      if (hydrated) return;
+      hydrated = true;
+      const merged = mergeHydratedLayout(state, savedRecordToLayout(saved), dirty);
+      applyState(merged, { loaded: true });
+    },
+
+    reconcileReloaded(saved: PersistedLayoutRecord) {
+      const merged = mergeHydratedLayout(state, savedRecordToLayout(saved), dirty);
+      applyState(merged);
+    },
+
+    giveUpHydration() {
+      if (hydrated) return;
+      hydrated = true;
+      emit({
+        slots: false,
+        ratios: false,
+        orientation: false,
+        composer: false,
+        prefs: false,
+        recentPairs: false,
+        pinnedPairs: false,
+        undo: false,
+        loaded: true,
+      });
+    },
+
+    matchesSaved: (saved: PersistedLayoutRecord) => layoutMatchesSavedRecord(saved, state),
+    toSettingsPayload: () => layoutToSavedRecord(state),
+
+    reset() {
+      slots = { left: null, right: null };
+      ratios = DEFAULT_RATIOS;
+      orientation = DEFAULT_ORIENTATION;
+      composer = DEFAULT_COMPOSER_MODES;
+      prefs = DEFAULT_PICKER_PREFS;
+      recentPairs = EMPTY_PAIRS;
+      pinnedPairs = EMPTY_PAIRS;
+      state = {
+        left: null,
+        right: null,
+        ratios: DEFAULT_RATIOS,
+        orientation: DEFAULT_ORIENTATION,
+        composer: DEFAULT_COMPOSER_MODES,
+        prefs: DEFAULT_PICKER_PREFS,
+        recentPairs: EMPTY_PAIRS,
+        pinnedPairs: EMPTY_PAIRS,
+      };
+      undoSnapshot = null;
+      undoSeq = 0;
+      hydrated = false;
+      this.clearDirtyFlags();
+    },
+  };
 }

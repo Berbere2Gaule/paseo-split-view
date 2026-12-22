@@ -2,7 +2,12 @@ import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PanResponder, Platform, Pressable, View, type ViewStyle } from "react-native";
-import { clampRatioForSize, DEFAULT_RATIO, type SplitOrientation } from "../shared/settings";
+import {
+  clampRatioForSize,
+  DEFAULT_RATIO,
+  minPaneWidthForSize,
+  type SplitOrientation,
+} from "../shared/settings";
 import { useSplitTranslation } from "./i18n";
 import { setRatio } from "./store";
 
@@ -15,8 +20,7 @@ export const ACTION_ICON_SIZE = 15;
 export const ACTION_BUTTON_SIZE = isTouch ? 28 : 26;
 export const ACTION_HIT_SLOP = isTouch ? 8 : 4;
 
-/** Narrowest / shortest a conversation may get while dragging the divider, in px. */
-const MIN_PANE_WIDTH = 300;
+/** Shortest a stacked conversation may get while dragging the divider, in px. */
 const MIN_PANE_HEIGHT = isTouch ? 150 : 180;
 export const DIVIDER_WIDTH = isTouch ? 16 : 10;
 export const STACKED_DIVIDER_HEIGHT = isTouch ? 36 : 34;
@@ -36,7 +40,7 @@ export function clampForSize(
   size: number,
   orientation: SplitOrientation = "horizontal",
 ): number {
-  const minPane = orientation === "vertical" ? MIN_PANE_HEIGHT : MIN_PANE_WIDTH;
+  const minPane = orientation === "vertical" ? MIN_PANE_HEIGHT : minPaneWidthForSize(size);
   return clampRatioForSize(ratio, size, minPane, dividerThickness(orientation));
 }
 

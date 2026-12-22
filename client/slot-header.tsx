@@ -1,15 +1,16 @@
 import type { PluginAgentSnapshot } from "@getpaseo/plugin";
 import type { AgentRef, PluginScreenProps } from "@getpaseo/plugin/client";
 import { useAgent, useWorkspace } from "@getpaseo/plugin/client";
-import { AgentChat, Icon, Modal, ProviderIcon } from "@getpaseo/plugin/client/ui";
+import { AgentChat, Icon, Modal, ProviderIcon, Shortcut } from "@getpaseo/plugin/client/ui";
 import { memo, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { Platform, Pressable, Text, View, type LayoutChangeEvent } from "react-native";
 import { ACTION_HIT_SLOP, ACTION_ICON_SIZE } from "./divider";
+import { canBroadcast } from "./broadcast-modal";
 import { canForwardAnswer } from "./forward-modal";
 import { useSplitTranslation } from "./i18n";
 import { LinkedConversationsControl } from "./linked-conversations";
 import { ConversationPicker, type PickedConversation } from "./picker";
-import { RecentPairsBar } from "./recent-pairs";
+import { canOpenPairsModal, RecentPairsBar } from "./recent-pairs";
 import {
   formatConversationLabels,
   isHostOffline,
@@ -47,6 +48,7 @@ type Navigation = PluginScreenProps["navigation"];
 const hasAgentChat = typeof AgentChat === "function";
 const hasProviderIcon = typeof ProviderIcon === "function";
 const hasModal = typeof Modal === "function";
+const hasShortcut = typeof Shortcut === "function";
 const WIDE_HEADER_MIN_WIDTH = 500;
 
 export interface LayoutToggleControl {
@@ -60,6 +62,9 @@ export interface SlotActions {
   onCycleComposer(side: Side): void;
   onToggleMaximize(side: Side): void;
   onForward?(side: Side): void;
+  onBroadcast?(): void;
+  onTogglePinPair?(): void;
+  onOpenPairs?(): void;
   onOpenLinked?(fromSide: Side, target: AgentTarget): void;
   onSwap?(): void;
   onClear(side: Side): void;
@@ -96,9 +101,14 @@ export function useSlotStyles(theme: Theme, compact: boolean) {
         gap: 6,
         paddingHorizontal: 10,
         paddingVertical: 6,
+        borderTopWidth: 2,
+        borderTopColor: "transparent",
         borderBottomWidth: 1,
         borderColor: theme.colors.border,
         backgroundColor: theme.colors.surface1,
+      },
+      headerActive: {
+        borderTopColor: theme.colors.accent,
       },
       heading: { flex: 1, minWidth: 0 },
       titleLine: { flexDirection: "row" as const, alignItems: "center" as const, gap: 6 },
@@ -354,6 +364,10 @@ export const ConversationSlot = memo(function ConversationSlot({
   canForward = false,
   canSwap = false,
   showSwapInMenu = false,
+  pairPinned = false,
+  hasSavedPairs = false,
+  hasPinnedPairs = false,
+  active = false,
   compact,
   maximized,
   styles,
@@ -373,6 +387,10 @@ export const ConversationSlot = memo(function ConversationSlot({
   canForward?: boolean;
   canSwap?: boolean;
   showSwapInMenu?: boolean;
+  pairPinned?: boolean;
+  hasSavedPairs?: boolean;
+  hasPinnedPairs?: boolean;
+  active?: boolean;
   compact: boolean;
   maximized: boolean;
   styles: SlotStyles;
@@ -436,10 +454,21 @@ export const ConversationSlot = memo(function ConversationSlot({
   const showForwardAction = Boolean(
     canForward && canForwardAnswer && otherTarget && actions.onForward && !hostOffline && !missingSettled,
   );
+  const showBroadcastAction = Boolean(
+    canForward && canBroadcast && otherTarget && actions.onBroadcast && !hostOffline && !missingSettled,
+  );
+  const showPinPairAction = Boolean(canForward && otherTarget && actions.onTogglePinPair);
+  const showPairsAction = Boolean(canOpenPairsModal && hasSavedPairs && actions.onOpenPairs);
   const showSwapAction = Boolean(canSwap && actions.onSwap && (maximized || showSwapInMenu));
   const showOpenNativeAction = Boolean(navigation && summary.agent && !hostOffline);
-  const menuActionCount =
-    (showForwardAction ? 1 : 0) + (showSwapAction ? 1 : 0) + (showOpenNativeAction ? 1 : 0);
+  const conversationMenuCount = (showForwardAction ? 1 : 0) + (showOpenNativeAction ? 1 : 0);
+  const pairMenuCount =
+    (showBroadcastAction ? 1 : 0) +
+    (showPinPairAction ? 1 : 0) +
+    (showPairsAction ? 1 : 0) +
+    (showSwapAction ? 1 : 0);
+  const menuActionCount = conversationMenuCount + pairMenuCount;
+  const showMenuSections = conversationMenuCount > 0 && pairMenuCount > 0;
   const swapMenuLabel = maximized
     ? t("slot.swapAndRestore")
     : t(orientation === "vertical" ? "slot.swapVertical" : "slot.swap");
@@ -458,6 +487,12 @@ export const ConversationSlot = memo(function ConversationSlot({
         backgroundColor: theme.colors.surface1,
       },
       list: { gap: 8 },
+      sectionHeading: {
+        color: theme.colors.foregroundMuted,
+        fontSize: Math.max(11, (theme.fontSize?.sm ?? 12) - 1),
+        paddingHorizontal: 2,
+      },
+      sectionSpacer: { marginTop: 6 },
       label: {
         flex: 1,
         color: theme.colors.foreground,
@@ -469,7 +504,10 @@ export const ConversationSlot = memo(function ConversationSlot({
 
   return (
     <View style={styles.fill}>
-      <View style={styles.header} onLayout={handleHeaderLayout}>
+      <View
+        style={[styles.header, active ? styles.headerActive : null]}
+        onLayout={handleHeaderLayout}
+      >
         {hostOffline ? (
           <View style={[styles.dot, { backgroundColor: theme.colors.statusDanger }]} />
         ) : summary.tone === "idle" ? null : (
@@ -593,6 +631,11 @@ export const ConversationSlot = memo(function ConversationSlot({
         >
           <Modal.Content>
             <View style={menuRowStyle.list}>
+              {showMenuSections ? (
+                <Text style={menuRowStyle.sectionHeading}>
+                  {t("slot.menuConversationSection")}
+                </Text>
+              ) : null}
               {showForwardAction ? (
                 <Pressable
                   accessibilityRole="button"
@@ -604,24 +647,6 @@ export const ConversationSlot = memo(function ConversationSlot({
                 >
                   <Icon name="Forward" size={ACTION_ICON_SIZE} color={theme.colors.foregroundMuted} />
                   <Text style={menuRowStyle.label}>{forwardTitle}</Text>
-                </Pressable>
-              ) : null}
-              {showSwapAction ? (
-                <Pressable
-                  accessibilityRole="button"
-                  style={menuRowStyle.row}
-                  onPress={() => {
-                    setMenuOpen(false);
-                    if (maximized) actions.onToggleMaximize(side);
-                    actions.onSwap?.();
-                  }}
-                >
-                  <Icon
-                    name={orientation === "vertical" ? "ArrowUpDown" : "ArrowLeftRight"}
-                    size={ACTION_ICON_SIZE}
-                    color={theme.colors.foregroundMuted}
-                  />
-                  <Text style={menuRowStyle.label}>{swapMenuLabel}</Text>
                 </Pressable>
               ) : null}
               {showOpenNativeAction && navigation ? (
@@ -642,6 +667,82 @@ export const ConversationSlot = memo(function ConversationSlot({
                     color={theme.colors.foregroundMuted}
                   />
                   <Text style={menuRowStyle.label}>{t("slot.openInPaseo")}</Text>
+                </Pressable>
+              ) : null}
+              {showMenuSections ? (
+                <Text style={[menuRowStyle.sectionHeading, menuRowStyle.sectionSpacer]}>
+                  {t("slot.menuPairSection")}
+                </Text>
+              ) : null}
+              {showBroadcastAction ? (
+                <Pressable
+                  accessibilityRole="button"
+                  style={menuRowStyle.row}
+                  onPress={() => {
+                    setMenuOpen(false);
+                    actions.onBroadcast?.();
+                  }}
+                >
+                  <Icon name="Send" size={ACTION_ICON_SIZE} color={theme.colors.foregroundMuted} />
+                  <Text style={menuRowStyle.label}>{t("broadcast.menuLabel")}</Text>
+                  {hasShortcut ? <Shortcut action="broadcast" /> : null}
+                </Pressable>
+              ) : null}
+              {showPinPairAction ? (
+                <Pressable
+                  accessibilityRole="button"
+                  style={menuRowStyle.row}
+                  onPress={() => {
+                    setMenuOpen(false);
+                    actions.onTogglePinPair?.();
+                  }}
+                >
+                  <Icon
+                    name={pairPinned ? "PinOff" : "Pin"}
+                    size={ACTION_ICON_SIZE}
+                    color={pairPinned ? theme.colors.accent : theme.colors.foregroundMuted}
+                  />
+                  <Text style={menuRowStyle.label}>
+                    {pairPinned ? t("slot.unpinPair") : t("slot.pinPair")}
+                  </Text>
+                </Pressable>
+              ) : null}
+              {showPairsAction ? (
+                <Pressable
+                  accessibilityRole="button"
+                  style={menuRowStyle.row}
+                  onPress={() => {
+                    setMenuOpen(false);
+                    actions.onOpenPairs?.();
+                  }}
+                >
+                  <Icon
+                    name="Bookmark"
+                    size={ACTION_ICON_SIZE}
+                    color={hasPinnedPairs ? theme.colors.accent : theme.colors.foregroundMuted}
+                  />
+                  <Text style={menuRowStyle.label}>
+                    {hasPinnedPairs ? t("pairsModal.menuPinned") : t("pairsModal.menuRecent")}
+                  </Text>
+                </Pressable>
+              ) : null}
+              {showSwapAction ? (
+                <Pressable
+                  accessibilityRole="button"
+                  style={menuRowStyle.row}
+                  onPress={() => {
+                    setMenuOpen(false);
+                    if (maximized) actions.onToggleMaximize(side);
+                    actions.onSwap?.();
+                  }}
+                >
+                  <Icon
+                    name={orientation === "vertical" ? "ArrowUpDown" : "ArrowLeftRight"}
+                    size={ACTION_ICON_SIZE}
+                    color={theme.colors.foregroundMuted}
+                  />
+                  <Text style={menuRowStyle.label}>{swapMenuLabel}</Text>
+                  {hasShortcut ? <Shortcut action="swap" /> : null}
                 </Pressable>
               ) : null}
             </View>
@@ -719,7 +820,12 @@ export const PickerSlot = memo(function PickerSlot({
   otherTarget,
   fallbackHostId,
   recentPairs,
+  pinnedPairs,
+  hasSavedPairs = false,
+  hasPinnedPairs = false,
   onOpenPair,
+  onTogglePinPair,
+  onOpenPairs,
   styles,
   theme,
   layout,
@@ -735,7 +841,12 @@ export const PickerSlot = memo(function PickerSlot({
   otherTarget?: AgentTarget | null;
   fallbackHostId?: string;
   recentPairs?: readonly RecentPair[];
+  pinnedPairs?: readonly RecentPair[];
+  hasSavedPairs?: boolean;
+  hasPinnedPairs?: boolean;
   onOpenPair?(pair: RecentPair): void;
+  onTogglePinPair?(pair: RecentPair): void;
+  onOpenPairs?(): void;
   styles: SlotStyles;
   theme: Theme;
   layout: PluginScreenProps["layout"];
@@ -761,6 +872,15 @@ export const PickerSlot = memo(function PickerSlot({
     (picked: PickedConversation) => onPick(side, picked),
     [onPick, side],
   );
+  const hasInlinePairsBar = Boolean(
+    ((recentPairs && recentPairs.length > 0) || (pinnedPairs && pinnedPairs.length > 0)) &&
+      onOpenPair &&
+      fallbackHostId,
+  );
+  const toolbarOnOpenPairs =
+    canOpenPairsModal && hasSavedPairs && onOpenPairs && !hasInlinePairsBar
+      ? onOpenPairs
+      : undefined;
   return (
     <View style={styles.fill}>
       <View style={styles.header}>
@@ -791,13 +911,15 @@ export const PickerSlot = memo(function PickerSlot({
           ) : null}
         </View>
       </View>
-      {recentPairs && recentPairs.length > 0 && onOpenPair && fallbackHostId ? (
+      {hasInlinePairsBar && onOpenPair && fallbackHostId ? (
         <RecentPairsBar
-          pairs={recentPairs}
+          pairs={recentPairs ?? []}
+          pinnedPairs={pinnedPairs ?? []}
           fallbackHostId={fallbackHostId}
           compact={layout.compact}
           theme={theme}
           onOpenPair={onOpenPair}
+          onTogglePin={onTogglePinPair}
         />
       ) : null}
       <Suspense fallback={<SlotLoading theme={theme} styles={styles} />}>
@@ -808,6 +930,8 @@ export const PickerSlot = memo(function PickerSlot({
           defaultWorkspace={defaultWorkspace}
           fromOtherPane={Boolean(defaultWorkspace)}
           currentHostId={fallbackHostId}
+          onOpenPairs={toolbarOnOpenPairs}
+          hasPinnedPairs={hasPinnedPairs}
           onPick={handlePick}
         />
       </Suspense>

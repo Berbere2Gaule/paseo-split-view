@@ -7,6 +7,7 @@ import {
   DEFAULT_PICKER_PREFS,
   DEFAULT_RATIO,
   LEGACY_GROUP_BY_VALUES,
+  MAX_PINNED_PAIRS,
   MAX_RATIO,
   MAX_RECENT_PAIRS,
   MIN_RATIO,
@@ -16,6 +17,7 @@ import {
 } from "./logic";
 
 export {
+  applyForwardPrefix,
   assignAgent,
   buildProjectLabels,
   clampRatio,
@@ -24,6 +26,7 @@ export {
   COMPOSER_MODE_VALUES,
   composerPropFor,
   computeConversationLabels,
+  createSplitStoreCore,
   DEFAULT_COMPOSER_MODE,
   DEFAULT_COMPOSER_MODES,
   DEFAULT_ORIENTATION,
@@ -35,11 +38,19 @@ export {
   fold,
   formatProviderName,
   GROUP_BY_VALUES,
+  isPairPinned,
+  layoutMatchesSavedRecord,
+  layoutToSavedRecord,
   LEGACY_GROUP_BY_VALUES,
+  MAX_PINNED_PAIRS,
   MAX_RATIO,
   MAX_RECENT_PAIRS,
   mergeHydratedLayout,
+  MIN_PANE_WIDTH_NARROW,
+  MIN_PANE_WIDTH_WIDE,
   MIN_RATIO,
+  minPaneWidthForSize,
+  NARROW_HORIZONTAL_THRESHOLD,
   normalizeSavedGroupBy,
   ORIENTATION_VALUES,
   recordRecentPair,
@@ -48,8 +59,11 @@ export {
   sameRatios,
   sameRecentPair,
   sameRecentPairs,
+  savedRecordToLayout,
+  shouldCaptureUndo,
   SORT_BY_VALUES,
   startCompareSession,
+  togglePinnedPair,
   type CompareSession,
   type ComposerMode,
   type ComposerModes,
@@ -59,6 +73,8 @@ export {
   type HydratableLayout,
   type HydrationDirtyFlags,
   type PairWithModes,
+  type PersistedLayoutRecord,
+  type PersistedPairRecord,
   type PickerPrefs,
   type ProjectGroupEntry,
   type ProjectOption,
@@ -70,7 +86,9 @@ export {
   type SortBy,
   type SplitOrientation,
   type SplitRatios,
+  type SplitStoreChanges,
   type TimelineEntryLike,
+  type UndoSnapshot,
 } from "./logic";
 
 /**
@@ -132,6 +150,18 @@ export const layoutSettings = defineSettings({
         }),
       )
       .max(MAX_RECENT_PAIRS)
+      .catch([])
+      .default([]),
+    pinnedPairs: z
+      .array(
+        z.object({
+          left: z.string(),
+          leftHost: z.string().nullable().catch(null).default(null),
+          right: z.string(),
+          rightHost: z.string().nullable().catch(null).default(null),
+        }),
+      )
+      .max(MAX_PINNED_PAIRS)
       .catch([])
       .default([]),
   }),

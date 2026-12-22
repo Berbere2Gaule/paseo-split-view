@@ -392,6 +392,8 @@ export const ConversationPicker = memo(function ConversationPicker({
   defaultWorkspace,
   fromOtherPane,
   currentHostId,
+  onOpenPairs,
+  hasPinnedPairs = false,
   onPick,
 }: Pick<PluginHostProps, "theme" | "layout"> & {
   /** A short label for conversations already shown somewhere, keyed by `${hostId}:${agentId}`. */
@@ -402,6 +404,10 @@ export const ConversationPicker = memo(function ConversationPicker({
   fromOtherPane?: boolean;
   /** Host ID of this plugin installation. */
   currentHostId?: string;
+  /** Opens the saved/pinned pairs modal when pairs are not already shown inline. */
+  onOpenPairs?(): void;
+  /** Highlights the Pairs toolbar button when at least one pair is pinned. */
+  hasPinnedPairs?: boolean;
   onPick(picked: PickedConversation): void;
 }) {
   const styles = useStyles(theme, layout.compact);
@@ -867,6 +873,22 @@ export const ConversationPicker = memo(function ConversationPicker({
           />
           {filterButtonHighlighted ? <View style={styles.filterBadge} /> : null}
         </Pressable>
+        {onOpenPairs ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("pairsModal.pickerButton")}
+            {...({ title: t("pairsModal.pickerButton") } as object)}
+            style={hasPinnedPairs ? [styles.filterBtn, styles.filterBtnActive] : styles.filterBtn}
+            onPress={onOpenPairs}
+          >
+            <Icon
+              name="Bookmark"
+              size={15}
+              color={hasPinnedPairs ? theme.colors.accent : theme.colors.foregroundMuted}
+            />
+            {hasPinnedPairs ? <View style={styles.filterBadge} /> : null}
+          </Pressable>
+        ) : null}
         {canCreateConversation ? (
           <Pressable
             accessibilityRole="button"

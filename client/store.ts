@@ -2,22 +2,10 @@ import { useSettings } from "@getpaseo/plugin/client";
 import { memo, useEffect, useRef, useSyncExternalStore } from "react";
 import { Dimensions } from "react-native";
 import {
-  assignAgent,
-  clampRatio,
-  commitCompareSession,
-  DEFAULT_COMPOSER_MODES,
-  DEFAULT_ORIENTATION,
+  createSplitStoreCore,
   DEFAULT_PICKER_PREFS,
-  DEFAULT_RATIOS,
-  mergeHydratedLayout,
   nextComposerMode,
   normalizeTarget,
-  recordRecentPair,
-  sameComposerModes,
-  samePickerPrefs,
-  sameRatios,
-  sameRecentPairs,
-  sameTarget,
   type AgentTarget,
   type CompareSession,
   type ComposerMode,
@@ -29,10 +17,13 @@ import {
   type Slots,
   type SplitOrientation,
   type SplitRatios,
+  type SplitStoreChanges,
+  type UndoSnapshot,
 } from "../shared/logic";
 import { layoutSettings, type LayoutSettings } from "../shared/settings";
 
 export {
+  applyForwardPrefix,
   assignAgent,
   buildProjectLabels,
   clampRatio,
@@ -40,13 +31,17 @@ export {
   commitCompareSession,
   composerPropFor,
   computeConversationLabels,
+  createSplitStoreCore,
   DEFAULT_RATIOS,
   effectiveComposerProp,
   extractLastAssistantMessage,
   fold,
   formatProviderName,
+  isPairPinned,
+  MAX_PINNED_PAIRS,
   MAX_RECENT_PAIRS,
   mergeHydratedLayout,
+  minPaneWidthForSize,
   nextComposerMode,
   normalizeTarget,
   other,
@@ -62,11 +57,13 @@ export {
   sameRecentPair,
   sameRecentPairs,
   sameTarget,
+  shouldCaptureUndo,
   SIDES,
   sidePlacement,
   startCompareSession,
   targetHostId,
   targetKey,
+  togglePinnedPair,
   withAgent,
   type AgentTarget,
   type CompareSession,
@@ -87,51 +84,19 @@ export {
   type SplitOrientation,
   type SplitRatios,
   type TimelineEntryLike,
+  type UndoSnapshot,
 } from "../shared/logic";
 
-export interface SplitState extends Slots {
-  /** The share of width (horizontal) and height (vertical) the first conversation takes. */
-  ratios: SplitRatios;
-  orientation: SplitOrientation;
-  composer: ComposerModes;
-  prefs: PickerPrefs;
-  recentPairs: readonly RecentPair[];
-}
+export type SplitState = HydratableLayout;
 
 export type PendingIntent =
   | { readonly id: number; readonly kind: "focus"; readonly focus: Side; readonly pick: boolean }
   | { readonly id: number; readonly kind: "compare"; readonly anchor: AgentTarget };
 
-const EMPTY_RECENT_PAIRS: readonly RecentPair[] = [];
 const COMPACT_WIDTH_FALLBACK = 768;
 
-let currentSlots: Slots = { left: null, right: null };
-let currentRatios: SplitRatios = DEFAULT_RATIOS;
-let currentOrientation: SplitOrientation = DEFAULT_ORIENTATION;
-let currentComposer: ComposerModes = DEFAULT_COMPOSER_MODES;
-let currentPrefs: PickerPrefs = DEFAULT_PICKER_PREFS;
-let currentRecentPairs: readonly RecentPair[] = EMPTY_RECENT_PAIRS;
-let current: SplitState = {
-  left: null,
-  right: null,
-  ratios: DEFAULT_RATIOS,
-  orientation: DEFAULT_ORIENTATION,
-  composer: DEFAULT_COMPOSER_MODES,
-  prefs: DEFAULT_PICKER_PREFS,
-  recentPairs: EMPTY_RECENT_PAIRS,
-};
 let pendingIntent: PendingIntent | null = null;
 let intentSeq = 0;
-let hydrated = false;
-let leftChanged = false;
-let rightChanged = false;
-let horizontalRatioChanged = false;
-let verticalRatioChanged = false;
-let orientationChanged = false;
-let leftComposerChanged = false;
-let rightComposerChanged = false;
-let prefsChanged = false;
-let recentPairsChanged = false;
 let lastKnownCompact: boolean | null = null;
 
 const stateListeners = new Set<() => void>();
@@ -141,12 +106,39 @@ const orientationListeners = new Set<() => void>();
 const composerListeners = new Set<() => void>();
 const prefsListeners = new Set<() => void>();
 const recentPairsListeners = new Set<() => void>();
+const pinnedPairsListeners = new Set<() => void>();
+const undoListeners = new Set<() => void>();
 const intentListeners = new Set<() => void>();
 const loadedListeners = new Set<() => void>();
 
 function notify(set: Set<() => void>) {
   for (const listener of set) listener();
 }
+
+function dispatchChanges(changes: SplitStoreChanges) {
+  if (changes.slots) notify(slotListeners);
+  if (changes.ratios) notify(ratioListeners);
+  if (changes.orientation) notify(orientationListeners);
+  if (changes.composer) notify(composerListeners);
+  if (changes.prefs) notify(prefsListeners);
+  if (changes.recentPairs) notify(recentPairsListeners);
+  if (changes.pinnedPairs) notify(pinnedPairsListeners);
+  if (changes.undo) notify(undoListeners);
+  if (changes.loaded) notify(loadedListeners);
+  if (
+    changes.slots ||
+    changes.ratios ||
+    changes.orientation ||
+    changes.composer ||
+    changes.prefs ||
+    changes.recentPairs ||
+    changes.pinnedPairs
+  ) {
+    notify(stateListeners);
+  }
+}
+
+const core = createSplitStoreCore(dispatchChanges);
 
 export function setCompactViewport(compact: boolean) {
   lastKnownCompact = compact;
@@ -163,111 +155,48 @@ export function isCompactViewport(): boolean {
   }
 }
 
-function update(next: SplitState) {
-  const leftDiff = !sameTarget(next.left, currentSlots.left);
-  const rightDiff = !sameTarget(next.right, currentSlots.right);
-  const slotsChanged = leftDiff || rightDiff;
-  const didRatioChange = !sameRatios(next.ratios, currentRatios);
-  const didOrientationChange = next.orientation !== currentOrientation;
-  const didComposerChange = !sameComposerModes(next.composer, currentComposer);
-  const didPrefsChange = !samePickerPrefs(next.prefs, currentPrefs);
-  const didRecentPairsChange = !sameRecentPairs(next.recentPairs, currentRecentPairs);
-  if (
-    !slotsChanged &&
-    !didRatioChange &&
-    !didOrientationChange &&
-    !didComposerChange &&
-    !didPrefsChange &&
-    !didRecentPairsChange
-  ) {
-    return;
-  }
-
-  if (slotsChanged) {
-    // Preserve unchanged side's target reference so memoized ConversationSlot on the other side never re-renders.
-    currentSlots = {
-      left: leftDiff ? next.left : currentSlots.left,
-      right: rightDiff ? next.right : currentSlots.right,
-    };
-  }
-  if (didRatioChange) currentRatios = next.ratios;
-  if (didOrientationChange) currentOrientation = next.orientation;
-  if (didComposerChange) currentComposer = next.composer;
-  if (didPrefsChange) currentPrefs = next.prefs;
-  if (didRecentPairsChange) currentRecentPairs = next.recentPairs;
-  current = {
-    left: currentSlots.left,
-    right: currentSlots.right,
-    ratios: currentRatios,
-    orientation: currentOrientation,
-    composer: currentComposer,
-    prefs: currentPrefs,
-    recentPairs: currentRecentPairs,
-  };
-
-  if (slotsChanged) notify(slotListeners);
-  if (didRatioChange) notify(ratioListeners);
-  if (didOrientationChange) notify(orientationListeners);
-  if (didComposerChange) notify(composerListeners);
-  if (didPrefsChange) notify(prefsListeners);
-  if (didRecentPairsChange) notify(recentPairsListeners);
-  notify(stateListeners);
-}
-
 export function getState(): SplitState {
-  return current;
+  return core.getState();
 }
 
 export function getSlots(): Slots {
-  return currentSlots;
+  return core.getSlots();
 }
 
 export function getRatios(): SplitRatios {
-  return currentRatios;
+  return core.getRatios();
 }
 
-export function getRatio(orientation: SplitOrientation = currentOrientation): number {
-  return currentRatios[orientation];
+export function getRatio(orientation: SplitOrientation = core.getOrientation()): number {
+  return core.getRatios()[orientation];
 }
 
 export function getOrientation(): SplitOrientation {
-  return currentOrientation;
+  return core.getOrientation();
 }
 
 export function getComposerModes(): ComposerModes {
-  return currentComposer;
+  return core.getComposerModes();
 }
 
 export function getPickerPrefs(): PickerPrefs {
-  return currentPrefs;
+  return core.getPickerPrefs();
 }
 
 export function getRecentPairs(): readonly RecentPair[] {
-  return currentRecentPairs;
+  return core.getRecentPairs();
 }
 
-/** Applies a partial change on top of the current state; unchanged parts keep their identity. */
-function patch(changes: Partial<SplitState>) {
-  update({ ...current, ...changes });
+export function getPinnedPairs(): readonly RecentPair[] {
+  return core.getPinnedPairs();
+}
+
+export function getUndoSnapshot(): UndoSnapshot | null {
+  return core.getUndoSnapshot();
 }
 
 export function setSlots(slots: Slots, fallbackHostId?: string, composer?: ComposerModes) {
-  const left = normalizeTarget(slots.left);
-  const right = normalizeTarget(slots.right);
-  if (!sameTarget(left, currentSlots.left, fallbackHostId)) leftChanged = true;
-  if (!sameTarget(right, currentSlots.right, fallbackHostId)) rightChanged = true;
-  if (composer) {
-    if (composer.left !== currentComposer.left) leftComposerChanged = true;
-    if (composer.right !== currentComposer.right) rightComposerChanged = true;
-  }
-  const nextRecent = recordRecentPair(currentRecentPairs, left, right, fallbackHostId);
-  if (nextRecent !== currentRecentPairs) recentPairsChanged = true;
-  patch({
-    left,
-    right,
-    ...(composer ? { composer } : {}),
-    recentPairs: nextRecent,
-  });
+  core.setSlots(slots, fallbackHostId, composer);
 }
 
 export function assignSlot(
@@ -275,24 +204,11 @@ export function assignSlot(
   target: AgentTarget | null,
   fallbackHostId?: string,
 ): Slots {
-  const result = assignAgent(currentSlots, currentComposer, target, side, fallbackHostId);
-  if (!sameTarget(result.left, currentSlots.left, fallbackHostId)) leftChanged = true;
-  if (!sameTarget(result.right, currentSlots.right, fallbackHostId)) rightChanged = true;
-  if (result.composer.left !== currentComposer.left) leftComposerChanged = true;
-  if (result.composer.right !== currentComposer.right) rightComposerChanged = true;
-  const nextRecent = recordRecentPair(currentRecentPairs, result.left, result.right, fallbackHostId);
-  if (nextRecent !== currentRecentPairs) recentPairsChanged = true;
-  patch({
-    left: result.left,
-    right: result.right,
-    composer: result.composer,
-    recentPairs: nextRecent,
-  });
-  return { left: result.left, right: result.right };
+  return core.assignSlot(side, target, fallbackHostId);
 }
 
 export function placeAgent(target: AgentTarget, side: Side, fallbackHostId?: string): Slots {
-  return assignSlot(side, target, fallbackHostId);
+  return core.assignSlot(side, target, fallbackHostId);
 }
 
 export function commitCompare(
@@ -300,84 +216,59 @@ export function commitCompare(
   picked: AgentTarget,
   fallbackHostId?: string,
 ): boolean {
-  const committed = commitCompareSession(
-    currentSlots,
-    currentComposer,
-    session,
-    picked,
-    fallbackHostId,
-  );
-  if (!committed) return false;
-  leftChanged = true;
-  rightChanged = true;
-  leftComposerChanged = true;
-  rightComposerChanged = true;
-  const nextRecent = recordRecentPair(
-    currentRecentPairs,
-    committed.left,
-    committed.right,
-    fallbackHostId,
-  );
-  if (nextRecent !== currentRecentPairs) recentPairsChanged = true;
-  patch({
-    left: committed.left,
-    right: committed.right,
-    composer: committed.composer,
-    recentPairs: nextRecent,
-  });
-  return true;
+  return core.commitCompare(session, picked, fallbackHostId);
 }
 
 export function openPair(pair: RecentPair, fallbackHostId?: string) {
-  leftChanged = true;
-  rightChanged = true;
-  setSlots({ left: pair.left, right: pair.right }, fallbackHostId);
+  core.openPair(pair, fallbackHostId);
 }
 
 export function swapSlotsAndModes() {
-  leftChanged = true;
-  rightChanged = true;
-  leftComposerChanged = true;
-  rightComposerChanged = true;
-  patch({
-    left: currentSlots.right,
-    right: currentSlots.left,
-    composer: { left: currentComposer.right, right: currentComposer.left },
-  });
+  core.swapSlotsAndModes();
 }
 
-export function setRatio(ratio: number, orientation: SplitOrientation = currentOrientation) {
-  if (orientation === "horizontal") horizontalRatioChanged = true;
-  else verticalRatioChanged = true;
-  patch({ ratios: { ...currentRatios, [orientation]: clampRatio(ratio) } });
+export function undoLastChange(fallbackHostId?: string): boolean {
+  return core.undoLastChange(fallbackHostId);
+}
+
+export function dismissUndo() {
+  core.dismissUndo();
+}
+
+export function togglePinPair(
+  left: AgentTarget | null,
+  right: AgentTarget | null,
+  fallbackHostId?: string,
+): boolean {
+  return core.togglePinPair(left, right, fallbackHostId);
+}
+
+export function setRatio(ratio: number, orientation: SplitOrientation = core.getOrientation()) {
+  core.setRatio(ratio, orientation);
 }
 
 export function setOrientation(orientation: SplitOrientation) {
-  orientationChanged = true;
-  patch({ orientation });
+  core.setOrientation(orientation);
 }
 
 export function toggleOrientation() {
-  setOrientation(currentOrientation === "horizontal" ? "vertical" : "horizontal");
+  core.setOrientation(core.getOrientation() === "horizontal" ? "vertical" : "horizontal");
 }
 
 export function setComposerMode(side: Side, mode: ComposerMode) {
-  if (side === "left") leftComposerChanged = true;
-  else rightComposerChanged = true;
-  patch({ composer: { ...currentComposer, [side]: mode } });
+  core.setComposerMode(side, mode);
 }
 
 export function cycleComposerMode(side: Side) {
-  setComposerMode(side, nextComposerMode(currentComposer[side]));
+  core.setComposerMode(side, nextComposerMode(core.getComposerModes()[side]));
 }
 
 export function setPickerPrefs(changes: Partial<PickerPrefs>) {
-  prefsChanged = true;
-  patch({ prefs: { ...currentPrefs, ...changes } });
+  core.setPickerPrefs(changes);
 }
 
 export function resetPickerPrefs() {
-  setPickerPrefs(DEFAULT_PICKER_PREFS);
+  core.setPickerPrefs(DEFAULT_PICKER_PREFS);
 }
 
 /** Queues a focus/pick intent for SplitScreen without changing screen route params. */
@@ -405,126 +296,6 @@ export function clearPendingIntent(id: number) {
   }
 }
 
-function fromSettings(saved: LayoutSettings): Slots {
-  return {
-    left: saved.left ? normalizeTarget({ agentId: saved.left, hostId: saved.leftHost }) : null,
-    right: saved.right ? normalizeTarget({ agentId: saved.right, hostId: saved.rightHost }) : null,
-  };
-}
-
-function prefsFromSettings(saved: LayoutSettings): PickerPrefs {
-  return {
-    groupBy: saved.groupBy,
-    sortBy: saved.sortBy,
-    showSubagents: saved.showSubagents,
-    showPreview: saved.showPreview,
-    showTimestamps: saved.showTimestamps,
-  };
-}
-
-function composerFromSettings(saved: LayoutSettings): ComposerModes {
-  return {
-    left: saved.leftComposer,
-    right: saved.rightComposer,
-  };
-}
-
-function recentPairsFromSettings(saved: LayoutSettings): RecentPair[] {
-  const result: RecentPair[] = [];
-  for (const entry of saved.recentPairs) {
-    const left = normalizeTarget({ agentId: entry.left, hostId: entry.leftHost });
-    const right = normalizeTarget({ agentId: entry.right, hostId: entry.rightHost });
-    if (left && right && !sameTarget(left, right)) {
-      result.push({ left, right });
-    }
-  }
-  return result;
-}
-
-function savedToLayout(saved: LayoutSettings): HydratableLayout {
-  const slots = fromSettings(saved);
-  return {
-    left: slots.left,
-    right: slots.right,
-    ratios: {
-      horizontal: clampRatio(saved.ratio),
-      vertical: clampRatio(saved.verticalRatio),
-    },
-    orientation: saved.orientation,
-    composer: composerFromSettings(saved),
-    prefs: prefsFromSettings(saved),
-    recentPairs: recentPairsFromSettings(saved),
-  };
-}
-
-function clearDirtyFlags() {
-  leftChanged = false;
-  rightChanged = false;
-  horizontalRatioChanged = false;
-  verticalRatioChanged = false;
-  orientationChanged = false;
-  leftComposerChanged = false;
-  rightComposerChanged = false;
-  prefsChanged = false;
-  recentPairsChanged = false;
-}
-
-function currentDirtyFlags() {
-  return {
-    left: leftChanged,
-    right: rightChanged,
-    horizontalRatio: horizontalRatioChanged,
-    verticalRatio: verticalRatioChanged,
-    orientation: orientationChanged,
-    leftComposer: leftComposerChanged,
-    rightComposer: rightComposerChanged,
-    prefs: prefsChanged,
-    recentPairs: recentPairsChanged,
-  };
-}
-
-/** Applies the saved layout side-by-side without undoing any user changes made earlier in this session. */
-function hydrate(saved: LayoutSettings) {
-  if (hydrated) return;
-  hydrated = true;
-  const merged = mergeHydratedLayout(current, savedToLayout(saved), currentDirtyFlags());
-  update({
-    left: merged.left,
-    right: merged.right,
-    ratios: merged.ratios,
-    orientation: merged.orientation,
-    composer: merged.composer,
-    prefs: merged.prefs,
-    recentPairs: merged.recentPairs,
-  });
-  notify(loadedListeners);
-}
-
-/** Reconciles reloaded settings after a revision conflict, preserving locally modified fields. */
-function reconcileReloaded(saved: LayoutSettings) {
-  const merged = mergeHydratedLayout(current, savedToLayout(saved), currentDirtyFlags());
-  update({
-    left: merged.left,
-    right: merged.right,
-    ratios: merged.ratios,
-    orientation: merged.orientation,
-    composer: merged.composer,
-    prefs: merged.prefs,
-    recentPairs: merged.recentPairs,
-  });
-}
-
-/** For a saved layout that cannot be read: the session's own layout may be saved from now on. */
-function giveUpHydration() {
-  if (hydrated) return;
-  hydrated = true;
-  notify(loadedListeners);
-}
-
-function isLayoutLoaded(): boolean {
-  return hydrated;
-}
-
 function subscribeTo(set: Set<() => void>) {
   return (listener: () => void) => {
     set.add(listener);
@@ -541,6 +312,8 @@ const subscribeOrientation = subscribeTo(orientationListeners);
 const subscribeComposer = subscribeTo(composerListeners);
 const subscribePrefs = subscribeTo(prefsListeners);
 const subscribeRecentPairs = subscribeTo(recentPairsListeners);
+const subscribePinnedPairs = subscribeTo(pinnedPairsListeners);
+const subscribeUndo = subscribeTo(undoListeners);
 const subscribeIntent = subscribeTo(intentListeners);
 const subscribeLoaded = subscribeTo(loadedListeners);
 
@@ -574,9 +347,19 @@ export function useRecentPairs(): readonly RecentPair[] {
   return useSyncExternalStore(subscribeRecentPairs, getRecentPairs, getRecentPairs);
 }
 
+/** Subscribes only to the list of pinned conversation pairs. */
+export function usePinnedPairs(): readonly RecentPair[] {
+  return useSyncExternalStore(subscribePinnedPairs, getPinnedPairs, getPinnedPairs);
+}
+
+/** Subscribes only to the transient undo snapshot captured after removing or replacing a slot. */
+export function useUndoSnapshot(): UndoSnapshot | null {
+  return useSyncExternalStore(subscribeUndo, getUndoSnapshot, getUndoSnapshot);
+}
+
 /** True once the saved layout has been applied (or could not be read). */
 export function useLayoutLoaded(): boolean {
-  return useSyncExternalStore(subscribeLoaded, isLayoutLoaded, isLayoutLoaded);
+  return useSyncExternalStore(subscribeLoaded, core.isHydrated, core.isHydrated);
 }
 
 /** Subscribes to one-shot focus/pick/compare intents dispatched from header buttons or actions. */
@@ -597,25 +380,9 @@ function activeWriter(): PersistenceWriter | undefined {
 
 /** Resets all module-level store state when the plugin unloads/reloads. */
 export function resetStore() {
-  currentSlots = { left: null, right: null };
-  currentRatios = DEFAULT_RATIOS;
-  currentOrientation = DEFAULT_ORIENTATION;
-  currentComposer = DEFAULT_COMPOSER_MODES;
-  currentPrefs = DEFAULT_PICKER_PREFS;
-  currentRecentPairs = EMPTY_RECENT_PAIRS;
-  current = {
-    left: null,
-    right: null,
-    ratios: DEFAULT_RATIOS,
-    orientation: DEFAULT_ORIENTATION,
-    composer: DEFAULT_COMPOSER_MODES,
-    prefs: DEFAULT_PICKER_PREFS,
-    recentPairs: EMPTY_RECENT_PAIRS,
-  };
+  core.reset();
   pendingIntent = null;
-  hydrated = false;
   lastKnownCompact = null;
-  clearDirtyFlags();
   writers.clear();
   stateListeners.clear();
   slotListeners.clear();
@@ -624,46 +391,18 @@ export function resetStore() {
   composerListeners.clear();
   prefsListeners.clear();
   recentPairsListeners.clear();
+  pinnedPairsListeners.clear();
+  undoListeners.clear();
   intentListeners.clear();
   loadedListeners.clear();
 }
 
-function matchesSaved(saved: LayoutSettings, state: SplitState): boolean {
-  const savedSlots = fromSettings(saved);
-  return (
-    sameTarget(savedSlots.left, state.left) &&
-    sameTarget(savedSlots.right, state.right) &&
-    saved.ratio === state.ratios.horizontal &&
-    saved.verticalRatio === state.ratios.vertical &&
-    saved.orientation === state.orientation &&
-    sameComposerModes(composerFromSettings(saved), state.composer) &&
-    samePickerPrefs(prefsFromSettings(saved), state.prefs) &&
-    sameRecentPairs(recentPairsFromSettings(saved), state.recentPairs)
-  );
-}
-
-function toSettingsPayload(state: SplitState): LayoutSettings {
+function toSettingsPayload(): LayoutSettings {
+  const payload = core.toSettingsPayload();
   return {
-    left: state.left?.agentId ?? null,
-    leftHost: state.left?.hostId ?? null,
-    right: state.right?.agentId ?? null,
-    rightHost: state.right?.hostId ?? null,
-    ratio: state.ratios.horizontal,
-    verticalRatio: state.ratios.vertical,
-    orientation: state.orientation,
-    leftComposer: state.composer.left,
-    rightComposer: state.composer.right,
-    groupBy: state.prefs.groupBy,
-    sortBy: state.prefs.sortBy,
-    showSubagents: state.prefs.showSubagents,
-    showPreview: state.prefs.showPreview,
-    showTimestamps: state.prefs.showTimestamps,
-    recentPairs: state.recentPairs.map((pair) => ({
-      left: pair.left.agentId,
-      leftHost: pair.left.hostId ?? null,
-      right: pair.right.agentId,
-      rightHost: pair.right.hostId ?? null,
-    })),
+    ...payload,
+    recentPairs: [...payload.recentPairs],
+    pinnedPairs: [...payload.pinnedPairs],
   };
 }
 
@@ -694,20 +433,19 @@ function useLayoutPersistence() {
     const flushSave = () => {
       if (savingRef.current) return;
       const currentSettings = settingsRef.current;
-      if (currentSettings.status !== "ready" || !hydrated) return;
-      const latestState = getState();
-      if (matchesSaved(currentSettings.values, latestState)) {
-        clearDirtyFlags();
+      if (currentSettings.status !== "ready" || !core.isHydrated()) return;
+      if (core.matchesSaved(currentSettings.values)) {
+        core.clearDirtyFlags();
         return;
       }
       savingRef.current = true;
       const revision = currentSettings.revision;
       void currentSettings
-        .save(toSettingsPayload(latestState), revision)
+        .save(toSettingsPayload(), revision)
         .then((didSave) => {
           savingRef.current = false;
           if (didSave) {
-            clearDirtyFlags();
+            core.clearDirtyFlags();
             if (!disposed) scheduleSave();
           } else if (!disposed) {
             void settingsRef.current.reload();
@@ -721,10 +459,10 @@ function useLayoutPersistence() {
     const scheduleSave = () => {
       if (disposed || activeWriter() !== writer) return;
       const latest = settingsRef.current;
-      if (latest.status !== "ready" || !hydrated) return;
-      if (matchesSaved(latest.values, getState())) {
+      if (latest.status !== "ready" || !core.isHydrated()) return;
+      if (core.matchesSaved(latest.values)) {
         clearTimer();
-        clearDirtyFlags();
+        core.clearDirtyFlags();
         return;
       }
       clearTimer();
@@ -763,17 +501,17 @@ function useLayoutPersistence() {
 
   useEffect(() => {
     if (settings.status === "ready") {
-      if (!hydrated) {
+      if (!core.isHydrated()) {
         lastRevisionRef.current = settings.revision;
-        hydrate(settings.values);
+        core.hydrate(settings.values);
       } else if (settings.revision !== lastRevisionRef.current) {
         lastRevisionRef.current = settings.revision;
-        reconcileReloaded(settings.values);
+        core.reconcileReloaded(settings.values);
       }
       writerRef.current?.scheduleSave();
     } else if (settings.status === "error" || settings.status === "invalid") {
       // A document that failed to load must not block the session's own layout from being saved.
-      giveUpHydration();
+      core.giveUpHydration();
     }
   }, [settings]);
 }

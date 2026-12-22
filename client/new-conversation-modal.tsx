@@ -13,7 +13,6 @@ import {
   Modal,
   ProjectIcon,
   ProviderIcon,
-  ScrollView as HostScrollView,
   TextInput as HostTextInput,
 } from "@getpaseo/plugin/client/ui";
 import { memo, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
@@ -35,7 +34,6 @@ const hasModal = typeof Modal === "function";
 const hasProviderIcon = typeof ProviderIcon === "function";
 const hasProjectIcon = typeof ProjectIcon === "function";
 const Input = HostTextInput ?? NativeTextInput;
-const ModalScroll = HostScrollView ?? ScrollView;
 
 export const canCreateConversation = hasModal;
 
@@ -360,15 +358,14 @@ function NewConversationModalBody({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [chosenProviderId, setChosenProviderId] = useState<string | null>(null);
   const [chosenModelId, setChosenModelId] = useState<string | null>(null);
+  const [pickingModel, setPickingModel] = useState(false);
   const [showAllModels, setShowAllModels] = useState(false);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
   const styles = useMemo(
     () => ({
-      bodyScroll: { flexShrink: 1, minHeight: 0 },
       footer: {
-        flexShrink: 0,
         paddingTop: 12,
         borderTopWidth: 1,
         borderColor: theme.colors.border,
@@ -738,6 +735,7 @@ function NewConversationModalBody({
   const handleSelectWorkspace = useCallback((ref: WorkspaceRef) => {
     setChosenDest({ kind: "workspace", ref });
     setPickingDest(false);
+    setPickingModel(false);
     setQuery("");
     setShowAllModels(false);
     setCreateError(null);
@@ -746,6 +744,7 @@ function NewConversationModalBody({
   const handleSelectProject = useCallback((ref: ProjectRef) => {
     setChosenDest({ kind: "project", ref });
     setPickingDest(false);
+    setPickingModel(false);
     setQuery("");
     setShowAllModels(false);
     setCreateError(null);
@@ -754,6 +753,7 @@ function NewConversationModalBody({
   const handleSelectProvider = useCallback((provider: ResolvedProvider) => {
     setChosenProviderId(provider.id);
     setChosenModelId(lastModelByProvider.get(provider.id) ?? provider.defaultModelId);
+    setPickingModel(false);
     setShowAllModels(false);
     setCreateError(null);
   }, []);
@@ -823,6 +823,12 @@ function NewConversationModalBody({
     onCreated,
   ]);
 
+  const selectedModelLabel = useMemo(() => {
+    if (!selectedProvider || !selectedModelId) return null;
+    const all = [...selectedProvider.primaryModels, ...selectedProvider.extraModels];
+    return all.find((m) => m.id === selectedModelId)?.label ?? selectedModelId;
+  }, [selectedProvider, selectedModelId]);
+
   const displayedModels = useMemo(() => {
     if (!selectedProvider) return [];
     if (showAllModels) {
@@ -881,7 +887,7 @@ function NewConversationModalBody({
   );
 
   return (
-    <Modal.Content scrollable={false}>
+    <Modal.Content>
       {activeProjectRef ? (
         <ProjectSnapshotBridge projectRef={activeProjectRef} onChange={setBridgedProject} />
       ) : null}
@@ -889,12 +895,7 @@ function NewConversationModalBody({
         <Text style={styles.muted}>{t("create.noWorkspaces")}</Text>
       ) : (
         <>
-          <ModalScroll
-            style={styles.bodyScroll}
-            keyboardShouldPersistTaps="handled"
-            nestedScrollEnabled
-          >
-            <View style={styles.group}>
+          <View style={styles.group}>
             <Text style={styles.fieldLabel}>{t("create.folder")}</Text>
             <View style={styles.workspaceCard}>
               {hasProjectIcon && selectedProjectRefForIcon ? (
@@ -1090,36 +1091,62 @@ function NewConversationModalBody({
           {selectedProvider && displayedModels.length > 0 ? (
             <View style={styles.group}>
               <Text style={styles.fieldLabel}>{t("create.model")}</Text>
-              <View style={styles.pills}>
-                {displayedModels.map((model) => (
-                  <ChoicePill
-                    key={model.id}
-                    label={model.label}
-                    active={selectedModelId === model.id}
-                    theme={theme}
-                    onPress={() => {
-                      setChosenModelId(model.id);
-                      setCreateError(null);
-                    }}
-                  />
-                ))}
-              </View>
-              {selectedProvider.extraModels.length > 0 ? (
-                <Pressable
-                  accessibilityRole="button"
-                  style={styles.moreBtn}
-                  onPress={() => setShowAllModels((value) => !value)}
-                >
-                  <Text style={styles.moreBtnText}>
-                    {showAllModels
-                      ? t("create.showFewerModels")
-                      : t("create.showMoreModels", { count: selectedProvider.extraModels.length })}
+              <View style={styles.workspaceCard}>
+                <Icon name="Sparkles" size={15} color={theme.colors.foregroundMuted} />
+                <View style={styles.workspaceBody}>
+                  <Text style={styles.workspaceTitle} numberOfLines={1}>
+                    {selectedModelLabel ?? selectedModelId}
                   </Text>
-                </Pressable>
+                </View>
+                {selectedProvider.primaryModels.length + selectedProvider.extraModels.length > 1 ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      pickingModel ? t("common.close") : t("create.changeModel")
+                    }
+                    style={styles.changeBtn}
+                    onPress={() => setPickingModel((open) => !open)}
+                  >
+                    <Text style={styles.changeBtnText}>
+                      {pickingModel ? t("common.close") : t("create.changeModel")}
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
+              {pickingModel ? (
+                <View style={{ marginTop: 8 }}>
+                  <View style={styles.pills}>
+                    {displayedModels.map((model) => (
+                      <ChoicePill
+                        key={model.id}
+                        label={model.label}
+                        active={selectedModelId === model.id}
+                        theme={theme}
+                        onPress={() => {
+                          setChosenModelId(model.id);
+                          setPickingModel(false);
+                          setCreateError(null);
+                        }}
+                      />
+                    ))}
+                  </View>
+                  {selectedProvider.extraModels.length > 0 ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      style={styles.moreBtn}
+                      onPress={() => setShowAllModels((value) => !value)}
+                    >
+                      <Text style={styles.moreBtnText}>
+                        {showAllModels
+                          ? t("create.showFewerModels")
+                          : t("create.showMoreModels", { count: selectedProvider.extraModels.length })}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
               ) : null}
             </View>
           ) : null}
-          </ModalScroll>
 
           <View style={styles.footer}>
             {createError ? <Text style={styles.errorText}>{createError}</Text> : null}
