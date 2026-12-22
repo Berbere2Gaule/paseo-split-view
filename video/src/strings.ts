@@ -21,8 +21,19 @@ export interface Strings {
   composerPlaceholder: string;
   menu: { compare: string; left: string; right: string; top: string; bottom: string; pane: string };
   picker: { title: string; compareSub: string; search: string; markLeft: string };
-  oauth: { prompt: string; tool: string; answer: string; bullets: [string, string, string]; worked: string };
+  oauth: {
+    earlierPrompt: string;
+    earlierAnswer: string;
+    prompt: string;
+    tool: string;
+    answer: string;
+    bullets: [string, string, string];
+    worked: string;
+  };
   p99: {
+    earlierPrompt: string;
+    earlierTool: string;
+    earlierAnswer: string;
     prompt: string;
     tool: string;
     rootCause: string;
@@ -76,6 +87,9 @@ export const STRINGS: Record<Lang, Strings> = {
       markLeft: "on the left",
     },
     oauth: {
+      earlierPrompt: "Users report random logouts after leaving a tab open for 30 minutes. Can you inspect auth/session.ts?",
+      earlierAnswer:
+        "Checked `auth/session.ts` and the API client interceptor: tokens expire after 30 min, and every failed 401 calls `postRefresh()` independently without coordination.",
       prompt:
         "Parallel API calls after idle trigger duplicate refresh requests and log the user out. Can you deduplicate the in-flight refresh and add a regression test?",
       tool: "Edited 2 files and ran 3 commands",
@@ -89,6 +103,10 @@ export const STRINGS: Record<Lang, Strings> = {
       worked: "Worked for 2m 26s",
     },
     p99: {
+      earlierPrompt: "We just rolled out v2.14.0 to prod-vps. Watch the latency metrics and alert if anything regresses.",
+      earlierTool: "Ran 2 commands",
+      earlierAnswer:
+        "CPU and memory are flat at 22%, error rate is 0.0%, but `audit_logs` read IOPS climbed sharply two minutes after the rollout.",
       prompt: "Check the nginx upstream logs on prod-vps: p99 jumped from 85\u00a0ms to 640\u00a0ms right after the deploy.",
       tool: "Ran 4 commands and used 1 other tool",
       rootCause: "Root cause",
@@ -147,6 +165,8 @@ export const STRINGS: Record<Lang, Strings> = {
       markLeft: "à gauche",
     },
     oauth: {
+      earlierPrompt: `Des utilisateurs sont déconnectés après 30${nb}min d'inactivité. Tu peux vérifier auth/session.ts${nb}?`,
+      earlierAnswer: `Vérifié dans \`auth/session.ts\` et l'intercepteur API${nb}: les jetons expirent au bout de 30${nb}min et chaque 401 rappelle \`postRefresh()\` sans verrou.`,
       prompt: `Après une période d'inactivité, des appels API parallèles déclenchent plusieurs rafraîchissements du jeton et déconnectent l'utilisateur. Tu peux dédupliquer le rafraîchissement en cours et ajouter un test${nb}?`,
       tool: "2 fichiers modifiés et 3 commandes exécutées",
       answer: `La course est dans \`ensureFreshToken()\`${nb}: chaque nouvelle tentative après un 401 faisait tourner le jeton à usage unique, et la seconde requête révoquait la session.`,
@@ -158,6 +178,9 @@ export const STRINGS: Record<Lang, Strings> = {
       worked: "A travaillé pendant 2m 26s",
     },
     p99: {
+      earlierPrompt: `On vient de déployer v2.14.0 sur prod-vps. Surveille la latence et préviens-moi si quelque chose régresse.`,
+      earlierTool: "2 commandes exécutées",
+      earlierAnswer: `CPU et mémoire stables à 22${nb}%, taux d'erreur à 0,0${nb}%, mais les lectures disque sur \`audit_logs\` ont grimpé deux minutes après la mise en ligne.`,
       prompt: `Regarde les logs upstream de nginx sur prod-vps${nb}: le p99 est passé de 85${nb}ms à 640${nb}ms juste après le déploiement.`,
       tool: "4 commandes exécutées et 1 autre outil utilisé",
       rootCause: "Cause",

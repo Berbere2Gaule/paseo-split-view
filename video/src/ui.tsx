@@ -299,6 +299,8 @@ function TurnFooter({ text }: { text: string }) {
 function OAuthChat({ s }: { s: Strings }) {
   return (
     <>
+      <div style={userBubble}>{s.oauth.earlierPrompt}</div>
+      <p>{rich(s.oauth.earlierAnswer)}</p>
       <div style={userBubble}>{s.oauth.prompt}</div>
       <ToolLine text={s.oauth.tool} />
       <p>{rich(s.oauth.answer)}</p>
@@ -333,6 +335,9 @@ function P99Chat({ s }: { s: Strings }) {
   ];
   return (
     <>
+      <div style={userBubble}>{s.p99.earlierPrompt}</div>
+      <ToolLine text={s.p99.earlierTool} />
+      <p>{rich(s.p99.earlierAnswer)}</p>
       <div style={userBubble}>{s.p99.prompt}</div>
       <ToolLine text={s.p99.tool} />
       <div style={h3}>{s.p99.rootCause}</div>
@@ -581,24 +586,55 @@ export function ConversationPane({
         </div>
       </div>
       <ChatBody id={id} s={s} />
-      <Composer s={s} id={id} height={COMPOSER_H * (1 - readOnly)} opacity={1 - readOnly} narrow={width < 700} />
+      {readOnly < 1 ? (
+        <Composer
+          s={s}
+          id={id}
+          height={COMPOSER_H * (1 - readOnly)}
+          opacity={Math.max(0, 1 - readOnly * 2.2)}
+          narrow={width < 700}
+        />
+      ) : null}
     </div>
   );
 }
 
 /* ---------- Picker (same layout as client/picker.tsx) ---------- */
 
-export const PICKER_ROW0 = HEADER + 64;
+export const PICKER_ROW0 = HEADER + 64 + 28;
 export const PICKER_ROW_H = 74;
 
 export function Picker({ s }: { s: Strings }) {
-  const rows: Array<{ ws: number; project: string; host: string; provider: "claude" | "openai"; mark?: boolean }> = [
-    { ws: 0, project: "web-app", host: "workstation", provider: "claude", mark: true },
-    { ws: 3, project: "infra-ops", host: "prod-vps", provider: "openai" },
-    { ws: 1, project: "web-app", host: "workstation", provider: "claude" },
-    { ws: 4, project: "infra-ops", host: "prod-vps", provider: "openai" },
-    { ws: 2, project: "web-app", host: "workstation", provider: "claude" },
-    { ws: 5, project: "api-server", host: "workstation", provider: "claude" },
+  const groups: Array<{
+    badge: string;
+    color: string;
+    name: string;
+    rows: Array<{ ws: number; host: string; provider: "claude" | "openai"; mark?: boolean }>;
+  }> = [
+    {
+      badge: "W",
+      color: "#6a70b8",
+      name: "web-app",
+      rows: [{ ws: 0, host: "workstation", provider: "claude", mark: true }],
+    },
+    {
+      badge: "I",
+      color: "#b05c80",
+      name: "infra-ops",
+      rows: [
+        { ws: 3, host: "prod-vps", provider: "openai" },
+        { ws: 4, host: "prod-vps", provider: "openai" },
+      ],
+    },
+    {
+      badge: "A",
+      color: "#5f9e86",
+      name: "api-server",
+      rows: [
+        { ws: 5, host: "workstation", provider: "claude" },
+        { ws: 1, host: "workstation", provider: "claude" },
+      ],
+    },
   ];
   return (
     <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", background: C.surface0 }}>
@@ -671,35 +707,59 @@ export function Picker({ s }: { s: Strings }) {
           <Icon name="plus" size={15} />
         </div>
       </div>
-      <div style={{ padding: 12, display: "flex", flexDirection: "column", gap: 2 }}>
-        {rows.map((r) => (
-          <div
-            key={r.ws}
-            style={{
-              height: PICKER_ROW_H - 2,
-              padding: "0 12px",
-              borderRadius: 8,
-              display: "flex",
-              alignItems: "center",
-              gap: 10,
-            }}
-          >
-            <Dot color={C.border} size={8} />
-            <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 6, color: C.muted }}>
-                <Icon name={r.provider} size={13} stroke={r.provider === "claude" ? 2 : 1.6} />
-                <span style={{ ...ellipsis, fontSize: 14, color: C.fg }}>{s.ws[r.ws]}</span>
-                {r.mark ? (
-                  <span style={{ fontSize: 11, padding: "1px 6px", borderRadius: 4, background: C.surface2, color: C.muted, whiteSpace: "nowrap" }}>
-                    {s.picker.markLeft}
-                  </span>
-                ) : null}
-              </div>
-              <div style={{ ...ellipsis, fontSize: 12, color: C.muted }}>
-                {r.project} · {r.host} · {s.ago[r.ws]}
-              </div>
-              <div style={{ ...ellipsis, fontSize: 11, color: C.muted, opacity: 0.78 }}>{s.agentTitles[r.ws]}</div>
+      <div style={{ padding: "8px 12px 12px", display: "flex", flexDirection: "column", gap: 4 }}>
+        {groups.map((g) => (
+          <div key={g.name} style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+            <div style={{ height: 28, padding: "0 8px", display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: C.muted }}>
+              <span
+                style={{
+                  width: 15,
+                  height: 15,
+                  borderRadius: 4,
+                  background: g.color,
+                  color: "#fff",
+                  fontSize: 9.5,
+                  fontWeight: 600,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                {g.badge}
+              </span>
+              <span style={{ flex: 1, color: C.fgSoft }}>{g.name}</span>
+              <span>{g.rows.length}</span>
             </div>
+            {g.rows.map((r) => (
+              <div
+                key={r.ws}
+                style={{
+                  height: PICKER_ROW_H - 2,
+                  padding: "0 12px",
+                  borderRadius: 8,
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 10,
+                }}
+              >
+                <Dot color={C.border} size={8} />
+                <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, color: C.muted }}>
+                    <Icon name={r.provider} size={13} stroke={r.provider === "claude" ? 2 : 1.6} />
+                    <span style={{ ...ellipsis, fontSize: 14, color: C.fg }}>{s.ws[r.ws]}</span>
+                    {r.mark ? (
+                      <span style={{ fontSize: 11, padding: "1px 6px", borderRadius: 4, background: C.surface2, color: C.muted, whiteSpace: "nowrap" }}>
+                        {s.picker.markLeft}
+                      </span>
+                    ) : null}
+                  </div>
+                  <div style={{ ...ellipsis, fontSize: 12, color: C.muted }}>
+                    {r.host} · {s.ago[r.ws]}
+                  </div>
+                  <div style={{ ...ellipsis, fontSize: 11, color: C.muted, opacity: 0.78 }}>{s.agentTitles[r.ws]}</div>
+                </div>
+              </div>
+            ))}
           </div>
         ))}
       </div>

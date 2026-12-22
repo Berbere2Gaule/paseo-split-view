@@ -44,7 +44,7 @@ const T = {
   swapClick: 262,
   swapAnim: [264, 288],
   eyeClick: 372,
-  eyeAnim: [374, 390],
+  eyeAnim: [374, 384],
   layoutClick: 470,
   layoutAnim: [472, 500],
   outro: [566, 584],
@@ -95,7 +95,7 @@ function cursorAt(frame: number, keys: Array<[number, number, number]>) {
 
 const button = { x: SPLIT_BUTTON.x + SPLIT_BUTTON.w / 2, y: SPLIT_BUTTON.y + SPLIT_BUTTON.h / 2 };
 const menuLeft = { x: MENU.right - MENU.w + 110, y: menuItemY(0) };
-const pickerRow = { x: SIDEBAR + PANE.right.x + 170, y: TOP + PICKER_ROW0 + PICKER_ROW_H * 1.5 };
+const pickerRow = { x: SIDEBAR + PANE.right.x + 170, y: TOP + PICKER_ROW0 + PICKER_ROW_H + 34 + PICKER_ROW_H / 2 };
 // Seam pill buttons (client/divider.tsx): 26 px desktop, 2 px apart, 15 px icons.
 const SEAM_BTN = 26;
 const swapButton = { x: SEAM.x, y: SEAM.y - (SEAM_BTN + 2) / 2 };
