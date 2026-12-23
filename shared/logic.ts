@@ -376,6 +376,39 @@ export interface CompareSession {
   readonly pickSide: Side;
 }
 
+export interface SplitUiState {
+  readonly picking: Side | null;
+  readonly compareSession: CompareSession | null;
+  readonly activeSide: Side;
+  readonly maximized: Side | null;
+}
+
+export const DEFAULT_SPLIT_UI: SplitUiState = {
+  picking: null,
+  compareSession: null,
+  activeSide: "left",
+  maximized: null,
+};
+
+export function sameCompareSession(a: CompareSession | null, b: CompareSession | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.anchorSide === b.anchorSide &&
+    a.pickSide === b.pickSide &&
+    sameTarget(a.anchor, b.anchor)
+  );
+}
+
+export function sameSplitUi(a: SplitUiState, b: SplitUiState): boolean {
+  return (
+    a.picking === b.picking &&
+    a.activeSide === b.activeSide &&
+    a.maximized === b.maximized &&
+    sameCompareSession(a.compareSession, b.compareSession)
+  );
+}
+
 /**
  * Starts a non-destructive "Compare with…" session anchored on `anchor`.
  * If `anchor` already occupies a side, it stays there and the picker targets the opposite side.
@@ -393,6 +426,106 @@ export function startCompareSession(
     return { anchor: normalized, anchorSide: "right", pickSide: "left" };
   }
   return { anchor: normalized, anchorSide: "left", pickSide: "right" };
+}
+
+/** Transient split UI state for entering "Compare with…" from any screen or bridge call. */
+export function splitUiForCompare(
+  slots: Slots,
+  anchor: AgentTarget,
+  fallbackHostId?: string,
+): SplitUiState | null {
+  const session = startCompareSession(slots, anchor, fallbackHostId);
+  if (!session) return null;
+  return {
+    picking: session.pickSide,
+    compareSession: session,
+    activeSide: session.pickSide,
+    maximized: null,
+  };
+}
+
+/** Transient split UI state for focusing a side (optionally opening its picker). */
+export function splitUiForFocus(side: Side, pick = false): SplitUiState {
+  return {
+    picking: pick ? side : null,
+    compareSession: null,
+    activeSide: side,
+    maximized: null,
+  };
+}
+
+/** Transient split UI state after swapping the two sides. */
+export function splitUiAfterSwap(ui: SplitUiState): SplitUiState {
+  return {
+    ...ui,
+    activeSide: other(ui.activeSide),
+    maximized: ui.maximized ? other(ui.maximized) : null,
+  };
+}
+
+/** What the split view remembers while the user creates a session in Paseo's own screen. */
+export interface PendingNativeSession {
+  /** Side the new session is meant for. */
+  readonly side: Side;
+  /** "Compare with…" session to complete, when the picker was opened for one. */
+  readonly compare: CompareSession | null;
+  readonly startedAt: number;
+  /** `AgentRef.key` of the agents that already existed when the user left. */
+  readonly knownAgentKeys: ReadonlySet<string>;
+}
+
+export const NATIVE_SESSION_WINDOW_MS = 30 * 60_000;
+/** `createdAt` comes from the agent's host, whose clock can differ from this device's. */
+export const NATIVE_SESSION_CLOCK_SKEW_MS = 5 * 60_000;
+
+/**
+ * True for a root conversation that appeared after the user left for Paseo's native screen.
+ * The `createdAt` bound rejects old agents of a host that only finished loading in the meantime.
+ */
+export function isNewNativeSession(
+  agent: {
+    readonly key: string;
+    readonly createdAt: string;
+    readonly status: string;
+    readonly background?: boolean;
+    readonly parentAgentId?: string | null;
+  },
+  pending: PendingNativeSession,
+  now: number,
+): boolean {
+  if (now - pending.startedAt > NATIVE_SESSION_WINDOW_MS) return false;
+  if (agent.background || agent.parentAgentId || agent.status === "closed") return false;
+  if (pending.knownAgentKeys.has(agent.key)) return false;
+  const createdAt = Date.parse(agent.createdAt);
+  return (
+    Number.isFinite(createdAt) && createdAt >= pending.startedAt - NATIVE_SESSION_CLOCK_SKEW_MS
+  );
+}
+
+/** Filling the awaited side ends the wait; filling the other one outdates its compare anchor. */
+export function pendingNativeAfterAssign(
+  pending: PendingNativeSession,
+  side: Side,
+): PendingNativeSession | null {
+  if (side === pending.side) return null;
+  return pending.compare ? { ...pending, compare: null } : pending;
+}
+
+/** The awaited slot changes sides with the conversations when the user swaps them. */
+export function pendingNativeAfterSwap(pending: PendingNativeSession): PendingNativeSession {
+  return { ...pending, side: other(pending.side), compare: null };
+}
+
+/** Side facing `source` now, or `fallback` once `source` has left the pair. */
+export function sideFacing(
+  slots: Slots,
+  source: AgentTarget,
+  fallback: Side,
+  fallbackHostId?: string,
+): Side {
+  if (sameTarget(slots.left, source, fallbackHostId)) return "right";
+  if (sameTarget(slots.right, source, fallbackHostId)) return "left";
+  return fallback;
 }
 
 /**
@@ -658,6 +791,42 @@ export function resolveSelectableProviders(
     });
   }
   return result;
+}
+
+export interface ProviderChoice {
+  readonly providerId: string;
+  readonly modelId: string;
+}
+
+/**
+ * Preselects who gives a second opinion: the last model asked if it is not the source itself, else
+ * another provider, else another model of the same provider.
+ */
+export function pickSecondOpinionChoice(
+  providers: readonly ResolvedProvider[],
+  source: { readonly provider: string | null; readonly model: string | null },
+  remembered: ProviderChoice | null,
+): ProviderChoice | null {
+  const modelsOf = (provider: ResolvedProvider) => [
+    ...provider.primaryModels,
+    ...provider.extraModels,
+  ];
+  if (
+    remembered &&
+    !(remembered.providerId === source.provider && remembered.modelId === source.model)
+  ) {
+    const provider = providers.find((entry) => entry.id === remembered.providerId);
+    if (provider && modelsOf(provider).some((model) => model.id === remembered.modelId)) {
+      return remembered;
+    }
+  }
+  const provider = providers.find((entry) => entry.id !== source.provider) ?? providers[0];
+  if (!provider) return null;
+  if (provider.id !== source.provider || provider.defaultModelId !== source.model) {
+    return { providerId: provider.id, modelId: provider.defaultModelId };
+  }
+  const otherModel = modelsOf(provider).find((model) => model.id !== source.model);
+  return { providerId: provider.id, modelId: otherModel?.id ?? provider.defaultModelId };
 }
 
 export interface RecentPair {

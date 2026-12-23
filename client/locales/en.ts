@@ -274,6 +274,17 @@ export const en = {
     pickerButton: "Pinned & recent pairs",
     empty: "No pinned or recent pairs yet.",
   },
+  secondOpinion: {
+    menuLabel: "Second opinion…",
+    modalTitle: "Second opinion",
+    hint: "Creates a conversation in the same workspace and opens it in the other pane.",
+    messageLabel: "Message to send",
+    prefix: "Give a second opinion on this reply from another agent. Point out errors, gaps, and better options. Do not modify any files.\n\n",
+    submit: "Create & send",
+  },
+  newSession: {
+    message: "New session: {{title}}",
+  },
 } as const;
 
 export type TranslationMessages = {

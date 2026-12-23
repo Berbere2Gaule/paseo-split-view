@@ -276,4 +276,15 @@ export const ja = {
     pickerButton: "ピン留め・最近のペア",
     empty: "ピン留めまたは最近のペアはまだありません。",
   },
+  secondOpinion: {
+    menuLabel: "セカンドオピニオン…",
+    modalTitle: "セカンドオピニオン",
+    hint: "同じワークスペースに会話を作成し、もう一方のペインで開きます。",
+    messageLabel: "送信するメッセージ",
+    prefix: "別のエージェントによるこの回答について、セカンドオピニオンをください。誤り、抜け漏れ、より良い選択肢を指摘してください。ファイルは変更しないでください。\n\n",
+    submit: "作成して送信",
+  },
+  newSession: {
+    message: "新しいセッション：{{title}}",
+  },
 } satisfies TranslationMessages;

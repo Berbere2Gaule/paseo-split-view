@@ -276,4 +276,15 @@ export const ko = {
     pickerButton: "고정 및 최근 조합",
     empty: "아직 고정되거나 최근에 연 조합이 없습니다.",
   },
+  secondOpinion: {
+    menuLabel: "다른 모델 의견 듣기…",
+    modalTitle: "다른 모델의 의견",
+    hint: "같은 워크스페이스에 대화를 만들고 다른 창에서 엽니다.",
+    messageLabel: "보낼 메시지",
+    prefix: "다른 에이전트의 이 답변에 대해 의견을 주세요. 오류, 빠진 점, 더 나은 방법을 짚어 주세요. 파일은 수정하지 마세요.\n\n",
+    submit: "만들고 보내기",
+  },
+  newSession: {
+    message: "새 세션: {{title}}",
+  },
 } satisfies TranslationMessages;

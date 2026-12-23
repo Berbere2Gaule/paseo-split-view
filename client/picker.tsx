@@ -43,6 +43,7 @@ import {
   toneOf,
   useHostInfo,
   workspaceLabelOf,
+  type SidebarHostStyle,
 } from "./status";
 import {
   buildProjectLabels,
@@ -88,6 +89,7 @@ type ListItem =
       readonly title: string;
       readonly count: number;
       readonly projectRef?: ProjectRef | null;
+      readonly hostId?: string | null;
     }
   | { readonly kind: "agent"; readonly key: string; readonly agentRef: AgentRef; readonly isFirst: boolean };
 
@@ -241,7 +243,13 @@ function useStyles(theme: Theme, compact: boolean) {
         color: theme.colors.foreground,
         fontSize: theme.fontSize?.base ?? 14,
       },
+      detailLine: {
+        flexDirection: "row" as const,
+        alignItems: "center" as const,
+        gap: 4,
+      },
       detail: {
+        flexShrink: 1,
         color: theme.colors.foregroundMuted,
         fontSize: theme.fontSize?.sm ?? 12,
       },
@@ -277,6 +285,7 @@ const ConversationRow = memo(function ConversationRow({
   first,
   mark,
   hostLabel,
+  hostStyle,
   sharedWorkspaceKeys,
   showHost,
   showProject,
@@ -292,6 +301,7 @@ const ConversationRow = memo(function ConversationRow({
   first: boolean;
   mark: string | undefined;
   hostLabel: string | null;
+  hostStyle: SidebarHostStyle | null;
   sharedWorkspaceKeys: ReadonlySet<string>;
   showHost: boolean;
   showProject: boolean;
@@ -367,9 +377,18 @@ const ConversationRow = memo(function ConversationRow({
           {mark ? <Text style={styles.mark}>{mark}</Text> : null}
         </View>
         {details.length > 0 ? (
-          <Text style={styles.detail} numberOfLines={1}>
-            {details.join(" · ")}
-          </Text>
+          labels.host && hostStyle ? (
+            <View style={styles.detailLine}>
+              <Icon name={hostStyle.icon} size={11} color={hostStyle.color} />
+              <Text style={styles.detail} numberOfLines={1}>
+                {details.join(" · ")}
+              </Text>
+            </View>
+          ) : (
+            <Text style={styles.detail} numberOfLines={1}>
+              {details.join(" · ")}
+            </Text>
+          )
         ) : null}
         {showPreview && labels.agentTitle ? (
           <Text style={styles.preview} numberOfLines={1}>
@@ -394,6 +413,7 @@ export const ConversationPicker = memo(function ConversationPicker({
   currentHostId,
   onOpenPairs,
   hasPinnedPairs = false,
+  onOpenNative,
   onPick,
 }: Pick<PluginHostProps, "theme" | "layout"> & {
   /** A short label for conversations already shown somewhere, keyed by `${hostId}:${agentId}`. */
@@ -408,11 +428,13 @@ export const ConversationPicker = memo(function ConversationPicker({
   onOpenPairs?(): void;
   /** Highlights the Pairs toolbar button when at least one pair is pinned. */
   hasPinnedPairs?: boolean;
+  /** The user leaves for Paseo's native creation screen; receives the agents that already exist. */
+  onOpenNative?(knownAgentKeys: ReadonlySet<string>): void;
   onPick(picked: PickedConversation): void;
 }) {
   const styles = useStyles(theme, layout.compact);
   const { locale, t } = useSplitTranslation();
-  const { hosts, labels: hostLabels, multiHost } = useHostInfo();
+  const { hosts, labels: hostLabels, styles: hostStyles, multiHost } = useHostInfo();
   const prefs = usePickerPrefs();
   const [query, setQuery] = useState("");
   const [filters, setFilters] = useState<PickerFilterState>(DEFAULT_FILTER_STATE);
@@ -665,6 +687,7 @@ export const ConversationPicker = memo(function ConversationPicker({
           count: group.items.length,
           projectRef:
             effectiveGroupBy === "project" ? (projectRefsByKey.get(group.key) ?? null) : null,
+          hostId: effectiveGroupBy === "host" ? group.key : null,
         });
         for (const ref of group.items) {
           const isFirst = first === null;
@@ -714,11 +737,18 @@ export const ConversationPicker = memo(function ConversationPicker({
   const filterButtonHighlighted = activeFilterCount > 0;
 
   const activeChips = useMemo(() => {
-    const chips: Array<{ key: string; label: string; truncate?: boolean; onClear(): void }> = [];
+    const chips: Array<{
+      key: string;
+      label: string;
+      icon?: SidebarHostStyle | null;
+      truncate?: boolean;
+      onClear(): void;
+    }> = [];
     if (multiHost && activeHostFilter) {
       chips.push({
         key: "host",
         label: hostLabels.get(activeHostFilter) ?? activeHostFilter,
+        icon: hostStyles.get(activeHostFilter) ?? null,
         truncate: true,
         onClear: () => setFilters((prev) => ({ ...prev, hostId: null, project: null })),
       });
@@ -763,6 +793,7 @@ export const ConversationPicker = memo(function ConversationPicker({
     filters.status,
     prefs.showSubagents,
     hostLabels,
+    hostStyles,
     t,
   ]);
 
@@ -773,10 +804,13 @@ export const ConversationPicker = memo(function ConversationPicker({
   const renderItem = useCallback(
     ({ item }: { item: ListItem }) => {
       if (item.kind === "header") {
+        const headerHostStyle = item.hostId ? (hostStyles.get(item.hostId) ?? null) : null;
         return (
           <View style={styles.sectionHeader}>
             {hasProjectIcon && item.projectRef ? (
               <ProjectIcon project={item.projectRef} size={15} displayName={item.title} />
+            ) : headerHostStyle ? (
+              <Icon name={headerHostStyle.icon} size={14} color={headerHostStyle.color} />
             ) : null}
             <Text style={styles.sectionTitle} numberOfLines={1}>
               {item.title}
@@ -791,6 +825,7 @@ export const ConversationPicker = memo(function ConversationPicker({
           first={item.isFirst && needle.length > 0}
           mark={marks?.[`${item.agentRef.hostId}:${item.agentRef.id}`]}
           hostLabel={hostLabels.get(item.agentRef.hostId) ?? item.agentRef.hostId}
+          hostStyle={showHostInRows ? (hostStyles.get(item.agentRef.hostId) ?? null) : null}
           sharedWorkspaceKeys={sharedWorkspaceKeys}
           showHost={showHostInRows}
           showProject={showProjectInRows}
@@ -809,6 +844,7 @@ export const ConversationPicker = memo(function ConversationPicker({
       needle,
       marks,
       hostLabels,
+      hostStyles,
       sharedWorkspaceKeys,
       showHostInRows,
       showProjectInRows,
@@ -917,6 +953,9 @@ export const ConversationPicker = memo(function ConversationPicker({
               style={styles.activeChip}
               onPress={chip.onClear}
             >
+              {chip.icon ? (
+                <Icon name={chip.icon.icon} size={12} color={chip.icon.color} />
+              ) : null}
               <Text
                 style={chip.truncate ? styles.activeChipTextTruncate : styles.activeChipText}
                 numberOfLines={chip.truncate ? 1 : undefined}
@@ -958,6 +997,7 @@ export const ConversationPicker = memo(function ConversationPicker({
         theme={theme}
         t={t}
         hosts={hosts}
+        hostStyles={hostStyles}
         multiHost={multiHost}
         projects={projectOptions}
         providers={providerOptions}
@@ -982,6 +1022,7 @@ export const ConversationPicker = memo(function ConversationPicker({
         defaultWorkspace={defaultWorkspace}
         fromOtherPane={fromOtherPane}
         currentHostId={currentHostId}
+        onOpenNative={onOpenNative}
         onCreated={onPick}
       />
     </View>

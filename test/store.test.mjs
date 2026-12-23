@@ -19,10 +19,12 @@ import {
   DEFAULT_PICKER_PREFS,
   DEFAULT_RATIO,
   DEFAULT_RATIOS,
+  DEFAULT_SPLIT_UI,
   effectiveComposerProp,
   extractLastAssistantMessage,
   fold,
   formatProviderName,
+  isNewNativeSession,
   isPairPinned,
   MAX_PINNED_PAIRS,
   MAX_RATIO,
@@ -32,11 +34,16 @@ import {
   MIN_PANE_WIDTH_WIDE,
   MIN_RATIO,
   minPaneWidthForSize,
+  NATIVE_SESSION_CLOCK_SKEW_MS,
+  NATIVE_SESSION_WINDOW_MS,
   nextComposerMode,
   normalizeSavedGroupBy,
   normalizeTarget,
   ORIENTATION_VALUES,
   other,
+  pendingNativeAfterAssign,
+  pendingNativeAfterSwap,
+  pickSecondOpinionChoice,
   PLACEMENTS,
   placementOrientation,
   placementSide,
@@ -46,9 +53,14 @@ import {
   samePickerPrefs,
   sameRatios,
   sameRecentPairs,
+  sameSplitUi,
   shouldCaptureUndo,
+  sideFacing,
   sidePlacement,
   sameTarget,
+  splitUiAfterSwap,
+  splitUiForCompare,
+  splitUiForFocus,
   startCompareSession,
   targetHostId,
   targetKey,
@@ -56,6 +68,14 @@ import {
   withAgent,
 } from "../shared/logic.ts";
 
+import {
+  createSplitStatePublisher,
+  getSidebarHostStyles,
+  getSplitPublishedState,
+  INACTIVE_SPLIT_STATE,
+  subscribeSidebarHostStyles,
+  subscribeSplitPublishedState,
+} from "../client/bridge.ts";
 import { en } from "../client/locales/en.ts";
 import { es } from "../client/locales/es.ts";
 import { fr } from "../client/locales/fr.ts";
@@ -736,4 +756,215 @@ test("createSplitStoreCore integration: pre-hydration merge, revision conflict, 
   assert.equal(store.getUndoSnapshot(), null);
   assert.deepEqual(store.getSlots(), { left: b, right: a });
   assert.ok(events.length > 0);
+});
+
+test("isNewNativeSession recognizes only root sessions created after leaving", () => {
+  const startedAt = Date.parse("2026-12-23T12:00:00Z");
+  const pending = { side: "right", compare: null, startedAt, knownAgentKeys: new Set(["old"]) };
+  const agent = (over = {}) => ({
+    key: "new",
+    createdAt: "2026-12-23T12:03:00Z",
+    status: "running",
+    background: false,
+    parentAgentId: null,
+    ...over,
+  });
+  const now = startedAt + 4 * 60_000;
+
+  assert.equal(isNewNativeSession(agent(), pending, now), true);
+  assert.equal(isNewNativeSession(agent({ key: "old" }), pending, now), false);
+  assert.equal(isNewNativeSession(agent({ background: true }), pending, now), false);
+  assert.equal(isNewNativeSession(agent({ parentAgentId: "p" }), pending, now), false);
+  assert.equal(isNewNativeSession(agent({ status: "closed" }), pending, now), false);
+  assert.equal(isNewNativeSession(agent({ createdAt: "not a date" }), pending, now), false);
+
+  // A host clock running slightly late is tolerated; agents of a host that loads late are not.
+  const createdBefore = (ms) => agent({ createdAt: new Date(startedAt - ms).toISOString() });
+  assert.equal(isNewNativeSession(createdBefore(NATIVE_SESSION_CLOCK_SKEW_MS), pending, now), true);
+  assert.equal(
+    isNewNativeSession(createdBefore(NATIVE_SESSION_CLOCK_SKEW_MS + 1000), pending, now),
+    false,
+  );
+
+  assert.equal(isNewNativeSession(agent(), pending, startedAt + NATIVE_SESSION_WINDOW_MS), true);
+  assert.equal(
+    isNewNativeSession(agent(), pending, startedAt + NATIVE_SESSION_WINDOW_MS + 1),
+    false,
+  );
+});
+
+test("a pending native session follows its side through assignments and swaps", () => {
+  const compare = { anchor: { agentId: "a" }, anchorSide: "left", pickSide: "right" };
+  const pending = { side: "right", compare, startedAt: 0, knownAgentKeys: new Set() };
+
+  assert.equal(pendingNativeAfterAssign(pending, "right"), null);
+  const afterOther = pendingNativeAfterAssign(pending, "left");
+  assert.equal(afterOther.side, "right");
+  assert.equal(afterOther.compare, null);
+  // Nothing to change: the same object avoids a useless notification.
+  assert.equal(pendingNativeAfterAssign(afterOther, "left"), afterOther);
+
+  const swapped = pendingNativeAfterSwap(pending);
+  assert.equal(swapped.side, "left");
+  assert.equal(swapped.compare, null);
+});
+
+test("sideFacing follows the source conversation, even after a swap", () => {
+  const source = { agentId: "a", hostId: "h1" };
+  const peer = { agentId: "b", hostId: "h1" };
+  assert.equal(sideFacing({ left: source, right: peer }, source, "right"), "right");
+  assert.equal(sideFacing({ left: peer, right: source }, source, "right"), "left");
+  assert.equal(sideFacing({ left: { agentId: "a" }, right: null }, source, "left", "h1"), "right");
+  assert.equal(sideFacing({ left: peer, right: null }, source, "right"), "right");
+});
+
+test("pickSecondOpinionChoice never preselects the source model when another exists", () => {
+  const provider = (id, primary, extra = []) => ({
+    id,
+    label: id,
+    primaryModels: primary.map((m) => ({ id: m, label: m })),
+    extraModels: extra.map((m) => ({ id: m, label: m })),
+    defaultModelId: primary[0],
+  });
+  const claude = provider("claude", ["opus", "sonnet"]);
+  const codex = provider("codex", ["astra"], ["mini"]);
+  const source = { provider: "claude", model: "opus" };
+
+  assert.deepEqual(pickSecondOpinionChoice([claude, codex], source, null), {
+    providerId: "codex",
+    modelId: "astra",
+  });
+  assert.deepEqual(
+    pickSecondOpinionChoice([claude, codex], source, { providerId: "codex", modelId: "mini" }),
+    { providerId: "codex", modelId: "mini" },
+  );
+  // The remembered choice is the source itself, or no longer offered.
+  for (const remembered of [
+    { providerId: "claude", modelId: "opus" },
+    { providerId: "codex", modelId: "gone" },
+    { providerId: "gone", modelId: "x" },
+  ]) {
+    assert.equal(
+      pickSecondOpinionChoice([claude, codex], source, remembered).providerId,
+      "codex",
+    );
+  }
+  // One provider only: another of its models, or the same one as a last resort.
+  assert.deepEqual(pickSecondOpinionChoice([claude], source, null), {
+    providerId: "claude",
+    modelId: "sonnet",
+  });
+  assert.deepEqual(pickSecondOpinionChoice([claude], { provider: "claude", model: "sonnet" }, null), {
+    providerId: "claude",
+    modelId: "opus",
+  });
+  assert.deepEqual(
+    pickSecondOpinionChoice([provider("solo", ["only"])], { provider: "solo", model: "only" }, null),
+    { providerId: "solo", modelId: "only" },
+  );
+  assert.equal(pickSecondOpinionChoice([], source, null), null);
+});
+
+test("splitUi transitions handle compare, focus, swap, and equality cleanly", () => {
+  const a = { agentId: "a", hostId: "pc" };
+  const b = { agentId: "b", hostId: "pc" };
+  const c = { agentId: "c", hostId: "vps" };
+
+  assert.equal(sameSplitUi(DEFAULT_SPLIT_UI, { ...DEFAULT_SPLIT_UI }), true);
+
+  // Comparing an anchor outside the pair previews it on the left and opens the right picker.
+  const outside = splitUiForCompare({ left: a, right: b }, c, "pc");
+  assert.deepEqual(outside, {
+    picking: "right",
+    compareSession: { anchor: c, anchorSide: "left", pickSide: "right" },
+    activeSide: "right",
+    maximized: null,
+  });
+
+  // Comparing the right slot anchors right and opens the left picker.
+  const fromRight = splitUiForCompare({ left: a, right: { agentId: "b" } }, b, "pc");
+  assert.deepEqual(fromRight, {
+    picking: "left",
+    compareSession: { anchor: b, anchorSide: "right", pickSide: "left" },
+    activeSide: "left",
+    maximized: null,
+  });
+  assert.equal(sameSplitUi(outside, fromRight), false);
+
+  // Focus clears any active compare session and maximized state.
+  assert.deepEqual(splitUiForFocus("right", true), {
+    picking: "right",
+    compareSession: null,
+    activeSide: "right",
+    maximized: null,
+  });
+  assert.deepEqual(splitUiForFocus("left", false), {
+    picking: null,
+    compareSession: null,
+    activeSide: "left",
+    maximized: null,
+  });
+
+  // Swap flips activeSide and maximized together.
+  assert.deepEqual(
+    splitUiAfterSwap({ picking: null, compareSession: null, activeSide: "left", maximized: "left" }),
+    { picking: null, compareSession: null, activeSide: "right", maximized: "right" },
+  );
+  assert.deepEqual(
+    splitUiAfterSwap({ picking: null, compareSession: null, activeSide: "right", maximized: null }),
+    { picking: null, compareSession: null, activeSide: "left", maximized: null },
+  );
+});
+
+test("bridge channels publish split state and read sidebar host badges cleanly", () => {
+  // Channel 2: paseo-split-view/state@1
+  assert.deepEqual(getSplitPublishedState(), INACTIVE_SPLIT_STATE);
+  let stateNotifies = 0;
+  const unsubState = subscribeSplitPublishedState(() => {
+    stateNotifies += 1;
+  });
+
+  const pubA = createSplitStatePublisher();
+  const pubB = createSplitStatePublisher();
+  const activeState = {
+    active: true,
+    orientation: "horizontal",
+    left: { agentId: "a1", hostId: "pc", workspaceKey: "pc:w1" },
+    right: { agentId: "a2", hostId: "vps", workspaceKey: "vps:w2" },
+  };
+  pubA.update(activeState);
+  assert.equal(stateNotifies, 1);
+  assert.deepEqual(getSplitPublishedState(), activeState);
+
+  // Structural equality avoids redundant notifications.
+  pubA.update({ ...activeState, left: { ...activeState.left }, right: { ...activeState.right } });
+  assert.equal(stateNotifies, 1);
+
+  // An inactive second source does not mask the active one.
+  pubB.update(INACTIVE_SPLIT_STATE);
+  assert.deepEqual(getSplitPublishedState(), activeState);
+  assert.equal(stateNotifies, 1);
+
+  // Removing the active source falls back cleanly to inactive.
+  pubA.remove();
+  assert.deepEqual(getSplitPublishedState(), INACTIVE_SPLIT_STATE);
+  assert.equal(stateNotifies, 2);
+  pubB.remove();
+  unsubState();
+
+  // Channel 1: paseo-sidebar/hosts@1 reader handles load-order & external updates
+  assert.equal(getSidebarHostStyles().size, 0);
+  let hostNotifies = 0;
+  const unsubHosts = subscribeSidebarHostStyles(() => {
+    hostNotifies += 1;
+  });
+  const channel = globalThis[Symbol.for("paseo-sidebar/hosts@1")];
+  const nextHosts = new Map([["pc", { icon: "Laptop", color: "#6f93d8" }]]);
+  channel.snapshot = nextHosts;
+  for (const fn of channel.listeners) fn();
+  assert.equal(hostNotifies, 1);
+  assert.deepEqual(getSidebarHostStyles().get("pc"), { icon: "Laptop", color: "#6f93d8" });
+  // Cleanup global channel back to empty for test hygiene.
+  channel.snapshot = new Map();
+  unsubHosts();
 });

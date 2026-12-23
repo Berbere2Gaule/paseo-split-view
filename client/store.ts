@@ -4,13 +4,20 @@ import { Dimensions } from "react-native";
 import {
   createSplitStoreCore,
   DEFAULT_PICKER_PREFS,
+  DEFAULT_SPLIT_UI,
   nextComposerMode,
-  normalizeTarget,
+  pendingNativeAfterAssign,
+  pendingNativeAfterSwap,
+  sameSplitUi,
+  splitUiAfterSwap,
+  splitUiForCompare,
+  splitUiForFocus,
   type AgentTarget,
   type CompareSession,
   type ComposerMode,
   type ComposerModes,
   type HydratableLayout,
+  type PendingNativeSession,
   type PickerPrefs,
   type RecentPair,
   type Side,
@@ -18,6 +25,7 @@ import {
   type SplitOrientation,
   type SplitRatios,
   type SplitStoreChanges,
+  type SplitUiState,
   type UndoSnapshot,
 } from "../shared/logic";
 import { layoutSettings, type LayoutSettings } from "../shared/settings";
@@ -33,10 +41,12 @@ export {
   computeConversationLabels,
   createSplitStoreCore,
   DEFAULT_RATIOS,
+  DEFAULT_SPLIT_UI,
   effectiveComposerProp,
   extractLastAssistantMessage,
   fold,
   formatProviderName,
+  isNewNativeSession,
   isPairPinned,
   MAX_PINNED_PAIRS,
   MAX_RECENT_PAIRS,
@@ -45,21 +55,28 @@ export {
   nextComposerMode,
   normalizeTarget,
   other,
+  pickSecondOpinionChoice,
   PLACEMENTS,
   placementOrientation,
   placementSide,
   recordRecentPair,
   resolveSelectableProviders,
+  sameCompareSession,
   sameComposerModes,
   samePairMembers,
   samePickerPrefs,
   sameRatios,
   sameRecentPair,
   sameRecentPairs,
+  sameSplitUi,
   sameTarget,
   shouldCaptureUndo,
+  sideFacing,
   SIDES,
   sidePlacement,
+  splitUiAfterSwap,
+  splitUiForCompare,
+  splitUiForFocus,
   startCompareSession,
   targetHostId,
   targetKey,
@@ -71,9 +88,11 @@ export {
   type ComposerModes,
   type ConversationLabelInput,
   type ConversationLabels,
+  type PendingNativeSession,
   type Placement,
   type ProjectGroupEntry,
   type ProjectOption,
+  type ProviderChoice,
   type ProviderModelChoice,
   type RawProviderEntry,
   type RecentPair,
@@ -83,21 +102,21 @@ export {
   type Slots,
   type SplitOrientation,
   type SplitRatios,
+  type SplitUiState,
   type TimelineEntryLike,
   type UndoSnapshot,
 } from "../shared/logic";
 
 export type SplitState = HydratableLayout;
 
-export type PendingIntent =
-  | { readonly id: number; readonly kind: "focus"; readonly focus: Side; readonly pick: boolean }
-  | { readonly id: number; readonly kind: "compare"; readonly anchor: AgentTarget };
-
 const COMPACT_WIDTH_FALLBACK = 768;
 
-let pendingIntent: PendingIntent | null = null;
-let intentSeq = 0;
+let uiState: SplitUiState = DEFAULT_SPLIT_UI;
+let pendingNative: PendingNativeSession | null = null;
 let lastKnownCompact: boolean | null = null;
+let currentHostId: string | null = null;
+let sidebarReportsActive = false;
+let mountedScreens = 0;
 
 const stateListeners = new Set<() => void>();
 const slotListeners = new Set<() => void>();
@@ -108,7 +127,8 @@ const prefsListeners = new Set<() => void>();
 const recentPairsListeners = new Set<() => void>();
 const pinnedPairsListeners = new Set<() => void>();
 const undoListeners = new Set<() => void>();
-const intentListeners = new Set<() => void>();
+const uiListeners = new Set<() => void>();
+const nativeListeners = new Set<() => void>();
 const loadedListeners = new Set<() => void>();
 
 function notify(set: Set<() => void>) {
@@ -142,6 +162,26 @@ const core = createSplitStoreCore(dispatchChanges);
 
 export function setCompactViewport(compact: boolean) {
   lastKnownCompact = compact;
+}
+
+export function setCurrentHostId(hostId: string | null) {
+  currentHostId = hostId;
+}
+
+export function setSidebarSplitActive(active: boolean) {
+  sidebarReportsActive = active;
+}
+
+export function registerSplitScreenMount(): () => void {
+  mountedScreens += 1;
+  return () => {
+    mountedScreens = Math.max(0, mountedScreens - 1);
+  };
+}
+
+/** True when Split View is currently mounted and reported as the active screen by the sidebar. */
+export function isSplitScreenActive(): boolean {
+  return sidebarReportsActive && mountedScreens > 0;
 }
 
 /** True on phones or narrow mobile web viewports where desktop workspace splits are not useful. */
@@ -204,11 +244,12 @@ export function assignSlot(
   target: AgentTarget | null,
   fallbackHostId?: string,
 ): Slots {
+  if (target && pendingNative) setPendingNative(pendingNativeAfterAssign(pendingNative, side));
   return core.assignSlot(side, target, fallbackHostId);
 }
 
 export function placeAgent(target: AgentTarget, side: Side, fallbackHostId?: string): Slots {
-  return core.assignSlot(side, target, fallbackHostId);
+  return assignSlot(side, target, fallbackHostId ?? currentHostId ?? undefined);
 }
 
 export function commitCompare(
@@ -216,14 +257,17 @@ export function commitCompare(
   picked: AgentTarget,
   fallbackHostId?: string,
 ): boolean {
+  setPendingNative(null);
   return core.commitCompare(session, picked, fallbackHostId);
 }
 
 export function openPair(pair: RecentPair, fallbackHostId?: string) {
+  setPendingNative(null);
   core.openPair(pair, fallbackHostId);
 }
 
 export function swapSlotsAndModes() {
+  if (pendingNative) setPendingNative(pendingNativeAfterSwap(pendingNative));
   core.swapSlotsAndModes();
 }
 
@@ -271,29 +315,98 @@ export function resetPickerPrefs() {
   core.setPickerPrefs(DEFAULT_PICKER_PREFS);
 }
 
-/** Queues a focus/pick intent for SplitScreen without changing screen route params. */
-export function requestSplitIntent(focus: Side, pick = false) {
-  pendingIntent = { id: ++intentSeq, kind: "focus", focus, pick };
-  notify(intentListeners);
+function setUiState(next: SplitUiState) {
+  if (sameSplitUi(uiState, next)) return;
+  uiState = next;
+  notify(uiListeners);
 }
 
-/** Queues a non-destructive "Compare with…" session anchored on `anchor`. */
-export function requestCompareIntent(anchor: AgentTarget) {
-  const normalized = normalizeTarget(anchor);
-  if (!normalized) return;
-  pendingIntent = { id: ++intentSeq, kind: "compare", anchor: normalized };
-  notify(intentListeners);
+export function getSplitUi(): SplitUiState {
+  return uiState;
 }
 
-export function getPendingIntent(): PendingIntent | null {
-  return pendingIntent;
+/** Focuses a side (and optionally opens its picker) across all mounted SplitScreen instances. */
+export function focusSide(side: Side, pick = false) {
+  setUiState(splitUiForFocus(side, pick));
 }
 
-export function clearPendingIntent(id: number) {
-  if (pendingIntent?.id === id) {
-    pendingIntent = null;
-    notify(intentListeners);
-  }
+/** Starts a non-destructive "Compare with…" session anchored on `anchor`. */
+export function startCompare(anchor: AgentTarget, fallbackHostId?: string): CompareSession | null {
+  const next = splitUiForCompare(core.getSlots(), anchor, fallbackHostId ?? currentHostId ?? undefined);
+  if (!next) return null;
+  setUiState(next);
+  return next.compareSession;
+}
+
+export function setActiveSideState(side: Side) {
+  if (uiState.activeSide === side) return;
+  setUiState({ ...uiState, activeSide: side });
+}
+
+export function setMaximizedState(side: Side | null) {
+  if (uiState.maximized === side) return;
+  setUiState({ ...uiState, maximized: side });
+}
+
+export function toggleMaximizedState(side: Side) {
+  setMaximizedState(uiState.maximized === side ? null : side);
+}
+
+export function openPickerForSide(side: Side) {
+  setUiState({ ...uiState, compareSession: null, picking: side, activeSide: side });
+}
+
+export function togglePickerForSide(side: Side) {
+  setUiState({
+    ...uiState,
+    compareSession: null,
+    activeSide: side,
+    picking: uiState.picking === side ? null : side,
+  });
+}
+
+export function cancelPickerState() {
+  if (uiState.compareSession === null && uiState.picking === null) return;
+  setUiState({ ...uiState, compareSession: null, picking: null });
+}
+
+export function clearSplitUiOverlays() {
+  setUiState({ ...uiState, compareSession: null, picking: null, maximized: null });
+}
+
+export function swapSplitUi() {
+  setUiState(splitUiAfterSwap(uiState));
+}
+
+function setPendingNative(next: PendingNativeSession | null) {
+  if (next === pendingNative) return;
+  pendingNative = next;
+  notify(nativeListeners);
+}
+
+/**
+ * Remembers which side to fill before the user leaves for Paseo's native creation screen. Kept in
+ * memory only: the split view may unmount meanwhile, but a restart makes the wait pointless.
+ */
+export function beginNativeSession(
+  side: Side,
+  compare: CompareSession | null,
+  knownAgentKeys: ReadonlySet<string>,
+) {
+  setPendingNative({
+    side,
+    compare: compare?.pickSide === side ? compare : null,
+    startedAt: Date.now(),
+    knownAgentKeys,
+  });
+}
+
+export function dismissNativeSession() {
+  setPendingNative(null);
+}
+
+export function getPendingNativeSession(): PendingNativeSession | null {
+  return pendingNative;
 }
 
 function subscribeTo(set: Set<() => void>) {
@@ -314,7 +427,8 @@ const subscribePrefs = subscribeTo(prefsListeners);
 const subscribeRecentPairs = subscribeTo(recentPairsListeners);
 const subscribePinnedPairs = subscribeTo(pinnedPairsListeners);
 const subscribeUndo = subscribeTo(undoListeners);
-const subscribeIntent = subscribeTo(intentListeners);
+const subscribeUi = subscribeTo(uiListeners);
+const subscribeNative = subscribeTo(nativeListeners);
 const subscribeLoaded = subscribeTo(loadedListeners);
 
 /** Subscribes only to left/right slots so dragging the divider never re-renders the sidebar. */
@@ -362,9 +476,14 @@ export function useLayoutLoaded(): boolean {
   return useSyncExternalStore(subscribeLoaded, core.isHydrated, core.isHydrated);
 }
 
-/** Subscribes to one-shot focus/pick/compare intents dispatched from header buttons or actions. */
-export function usePendingIntent(): PendingIntent | null {
-  return useSyncExternalStore(subscribeIntent, getPendingIntent, getPendingIntent);
+/** Subscribes to transient split UI state (active side, picker, compare session, maximize). */
+export function useSplitUi(): SplitUiState {
+  return useSyncExternalStore(subscribeUi, getSplitUi, getSplitUi);
+}
+
+/** Subscribes to the side waiting for a session created in Paseo's native screen. */
+export function usePendingNativeSession(): PendingNativeSession | null {
+  return useSyncExternalStore(subscribeNative, getPendingNativeSession, getPendingNativeSession);
 }
 
 interface PersistenceWriter {
@@ -381,8 +500,12 @@ function activeWriter(): PersistenceWriter | undefined {
 /** Resets all module-level store state when the plugin unloads/reloads. */
 export function resetStore() {
   core.reset();
-  pendingIntent = null;
+  uiState = DEFAULT_SPLIT_UI;
+  pendingNative = null;
   lastKnownCompact = null;
+  currentHostId = null;
+  sidebarReportsActive = false;
+  mountedScreens = 0;
   writers.clear();
   stateListeners.clear();
   slotListeners.clear();
@@ -393,7 +516,8 @@ export function resetStore() {
   recentPairsListeners.clear();
   pinnedPairsListeners.clear();
   undoListeners.clear();
-  intentListeners.clear();
+  uiListeners.clear();
+  nativeListeners.clear();
   loadedListeners.clear();
 }
 

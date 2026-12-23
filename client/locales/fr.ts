@@ -277,4 +277,15 @@ export const fr = {
     pickerButton: "Paires épinglées et récentes",
     empty: "Aucune paire épinglée ou récente.",
   },
+  secondOpinion: {
+    menuLabel: "Deuxième avis…",
+    modalTitle: "Deuxième avis",
+    hint: "Crée une conversation dans le même espace et l'ouvre dans l'autre panneau.",
+    messageLabel: "Message à envoyer",
+    prefix: "Donne un deuxième avis sur cette réponse d'un autre agent. Relève les erreurs, les oublis et les meilleures options. Ne modifie aucun fichier.\n\n",
+    submit: "Créer et envoyer",
+  },
+  newSession: {
+    message: "Nouvelle session : {{title}}",
+  },
 } satisfies TranslationMessages;

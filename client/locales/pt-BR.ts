@@ -276,4 +276,15 @@ export const ptBR = {
     pickerButton: "Pares fixados e recentes",
     empty: "Ainda não há pares fixados ou recentes.",
   },
+  secondOpinion: {
+    menuLabel: "Segunda opinião…",
+    modalTitle: "Segunda opinião",
+    hint: "Cria uma conversa no mesmo workspace e a abre no outro painel.",
+    messageLabel: "Mensagem a enviar",
+    prefix: "Dê uma segunda opinião sobre esta resposta de outro agente. Aponte erros, lacunas e opções melhores. Não modifique nenhum arquivo.\n\n",
+    submit: "Criar e enviar",
+  },
+  newSession: {
+    message: "Nova sessão: {{title}}",
+  },
 } satisfies TranslationMessages;

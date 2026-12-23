@@ -1,7 +1,12 @@
 import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
 import type { AgentRef, PluginHostProps, PluginHostSummary } from "@getpaseo/plugin/client";
 import { useAgent, useAgents, useHosts } from "@getpaseo/plugin/client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import {
+  getSidebarHostStyles,
+  subscribeSidebarHostStyles,
+  type SidebarHostStyle,
+} from "./bridge";
 import type { Translate } from "./i18n";
 import {
   computeConversationLabels,
@@ -123,16 +128,29 @@ export function useMissingSettled(
   return missing && settledKey === key;
 }
 
+export type { SidebarHostStyle } from "./bridge";
+
+/** Optional host icons/colors published by paseo-sidebar (empty map when absent). */
+export function useSidebarHostStyles(): ReadonlyMap<string, SidebarHostStyle> {
+  return useSyncExternalStore(
+    subscribeSidebarHostStyles,
+    getSidebarHostStyles,
+    getSidebarHostStyles,
+  );
+}
+
 export interface HostInfo {
   readonly hosts: readonly PluginHostSummary[];
   readonly labels: ReadonlyMap<string, string>;
   readonly statuses: ReadonlyMap<string, PluginHostSummary["status"]>;
+  readonly styles: ReadonlyMap<string, SidebarHostStyle>;
   readonly multiHost: boolean;
 }
 
-/** Configured hosts, labels and connection statuses (for host chips and offline detection). */
+/** Configured hosts, labels, statuses, and optional sidebar styles (for badges and offline checks). */
 export function useHostInfo(): HostInfo {
   const hosts = useHosts();
+  const styles = useSidebarHostStyles();
   return useMemo(() => {
     const labels = new Map<string, string>();
     const statuses = new Map<string, PluginHostSummary["status"]>();
@@ -140,8 +158,8 @@ export function useHostInfo(): HostInfo {
       labels.set(h.serverId, h.label || h.serverId);
       statuses.set(h.serverId, h.status);
     }
-    return { hosts, labels, statuses, multiHost: hosts.length > 1 };
-  }, [hosts]);
+    return { hosts, labels, statuses, styles, multiHost: hosts.length > 1 };
+  }, [hosts, styles]);
 }
 
 /**

@@ -10,7 +10,7 @@ import {
   type SortBy,
 } from "../shared/settings";
 import type { Translate } from "./i18n";
-import { isHostOffline } from "./status";
+import { isHostOffline, type SidebarHostStyle } from "./status";
 import { samePickerPrefs } from "./store";
 
 type Theme = PluginHostProps["theme"];
@@ -188,6 +188,7 @@ export const PickerFiltersModal = memo(function PickerFiltersModal({
   theme,
   t,
   hosts,
+  hostStyles,
   multiHost,
   projects,
   providers,
@@ -203,6 +204,7 @@ export const PickerFiltersModal = memo(function PickerFiltersModal({
   theme: Theme;
   t: Translate;
   hosts: readonly PluginHostSummary[];
+  hostStyles?: ReadonlyMap<string, SidebarHostStyle>;
   multiHost: boolean;
   projects: readonly ProjectOption[];
   providers: readonly ProviderFilterOption[];
@@ -315,6 +317,7 @@ export const PickerFiltersModal = memo(function PickerFiltersModal({
                 const active = filters.hostId === h.serverId;
                 const label = h.label || h.serverId;
                 const offline = isHostOffline(h.status);
+                const hostStyle = hostStyles?.get(h.serverId) ?? null;
                 const dotColor = offline
                   ? theme.colors.statusDanger
                   : h.status === "online"
@@ -325,7 +328,16 @@ export const PickerFiltersModal = memo(function PickerFiltersModal({
                     key={h.serverId}
                     label={label}
                     active={active}
-                    dotColor={dotColor}
+                    dotColor={hostStyle ? undefined : dotColor}
+                    icon={
+                      hostStyle ? (
+                        <Icon
+                          name={hostStyle.icon}
+                          size={13}
+                          color={offline ? theme.colors.statusDanger : hostStyle.color}
+                        />
+                      ) : undefined
+                    }
                     theme={theme}
                     accessibilityLabel={t("picker.filterHostLabel", { host: label })}
                     onPress={() =>

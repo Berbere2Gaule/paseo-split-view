@@ -2,8 +2,9 @@ import type { PluginAgentSnapshot } from "@getpaseo/plugin";
 import type { PluginClientContext, PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { useAgent, useWorkspaces } from "@getpaseo/plugin/client";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { Platform, View } from "react-native";
+import { createSplitStatePublisher, publishBridge, type SplitStatePublisher } from "./client/bridge";
 import { registerHeaderButtons } from "./client/header-buttons";
 import { messages, useSplitTranslation } from "./client/i18n";
 import { PLACEMENT_UI } from "./client/placement";
@@ -11,17 +12,21 @@ import { ConversationPanel, openBeside, SIDE_PANEL_ID, sidePanelIdentity, sidePa
 import { SCOPE, SCREEN_ID, SplitScreen } from "./client/split-screen";
 import { useAgentRefPair } from "./client/status";
 import {
+  focusSide,
   isCompactViewport,
+  isSplitScreenActive,
   LayoutPersistence,
   placeAgent,
   PLACEMENTS,
   placementOrientation,
   placementSide,
-  requestCompareIntent,
-  requestSplitIntent,
   resetStore,
+  setCurrentHostId,
   setOrientation,
+  setSidebarSplitActive,
+  startCompare,
   targetHostId,
+  useSplitOrientation,
   useSplitSlots,
   type AgentTarget,
   type Placement,
@@ -29,29 +34,32 @@ import {
 
 const isWebRuntime = Platform.OS === "web";
 const selectRequiresAttention = (agent: PluginAgentSnapshot) => agent.requiresAttention;
+const selectWorkspaceKey = (agent: PluginAgentSnapshot) => agent.workspace.key;
 
 export default function contribute(client: PluginClientContext) {
   const cleanups: Array<() => void> = [];
 
+  const openSplit = () => {
+    if (!isSplitScreenActive()) {
+      client.openScreen({ screenId: SCREEN_ID });
+    }
+  };
   // A placement also sets the layout: top / bottom stacks the split view, left / right does not.
   const send = (target: AgentTarget, placement: Placement) => {
     const side = placementSide(placement);
     setOrientation(placementOrientation(placement));
     placeAgent(target, side);
-    requestSplitIntent(side, false);
-    client.openScreen({ screenId: SCREEN_ID });
+    focusSide(side, false);
+    openSplit();
   };
   const compare = (target: AgentTarget) => {
-    requestCompareIntent(target);
-    client.openScreen({ screenId: SCREEN_ID });
-  };
-  const openSplit = () => {
-    client.openScreen({ screenId: SCREEN_ID });
+    startCompare(target);
+    openSplit();
   };
   const pickFor = (placement: Placement) => {
     setOrientation(placementOrientation(placement));
-    requestSplitIntent(placementSide(placement), true);
-    client.openScreen({ screenId: SCREEN_ID });
+    focusSide(placementSide(placement), true);
+    openSplit();
   };
   cleanups.push(
     client.addScreen({
@@ -236,6 +244,7 @@ export default function contribute(client: PluginClientContext) {
 
   const headerButtons = registerHeaderButtons(client, { compare, send, pickFor });
   cleanups.push(headerButtons.dispose);
+  cleanups.push(publishBridge({ compare, send }));
 
   function SplitItem({ currentScreen, openScreen, theme, host }: PluginSidebarItemProps) {
     const { t } = useSplitTranslation();
@@ -246,6 +255,7 @@ export default function contribute(client: PluginClientContext) {
     }, [workspaces, host.id]);
 
     const { left, right } = useSplitSlots();
+    const orientation = useSplitOrientation();
     const [leftRef, rightRef] = useAgentRefPair(
       left ? targetHostId(left, host.id) : null,
       left?.agentId ?? null,
@@ -254,7 +264,45 @@ export default function contribute(client: PluginClientContext) {
     );
     const leftNeedsYou = useAgent(leftRef ?? "", selectRequiresAttention) ?? false;
     const rightNeedsYou = useAgent(rightRef ?? "", selectRequiresAttention) ?? false;
+    const leftWorkspaceKey = useAgent(leftRef ?? "", selectWorkspaceKey) ?? null;
+    const rightWorkspaceKey = useAgent(rightRef ?? "", selectWorkspaceKey) ?? null;
     const active = currentScreen?.screenId === SCREEN_ID;
+    const statePublisherRef = useRef<SplitStatePublisher | null>(null);
+
+    useEffect(() => {
+      setCurrentHostId(host.id);
+    }, [host.id]);
+
+    useEffect(() => {
+      setSidebarSplitActive(active);
+      return () => setSidebarSplitActive(false);
+    }, [active]);
+
+    useEffect(() => {
+      const publisher = createSplitStatePublisher();
+      statePublisherRef.current = publisher;
+      return () => {
+        publisher.remove();
+        if (statePublisherRef.current === publisher) statePublisherRef.current = null;
+      };
+    }, []);
+
+    useEffect(() => {
+      statePublisherRef.current?.update({
+        active,
+        orientation,
+        left: left
+          ? { agentId: left.agentId, hostId: targetHostId(left, host.id), workspaceKey: leftWorkspaceKey }
+          : null,
+        right: right
+          ? {
+              agentId: right.agentId,
+              hostId: targetHostId(right, host.id),
+              workspaceKey: rightWorkspaceKey,
+            }
+          : null,
+      });
+    }, [active, orientation, left, right, leftWorkspaceKey, rightWorkspaceKey, host.id]);
 
     const open = useCallback(() => openScreen({ screenId: SCREEN_ID }), [openScreen]);
     return (

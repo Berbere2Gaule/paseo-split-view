@@ -16,6 +16,7 @@ import {
   View,
 } from "react-native";
 import type { Translate } from "./i18n";
+import { fetchLastReply } from "./last-reply";
 import {
   formatConversationLabels,
   isHostOffline,
@@ -26,7 +27,6 @@ import {
 } from "./status";
 import {
   applyForwardPrefix,
-  extractLastAssistantMessage,
   setComposerMode,
   sidePlacement,
   targetHostId,
@@ -60,12 +60,14 @@ function useOptionalToast() {
 function ForwardAnswerModalBody({
   request,
   currentHostId,
+  compact,
   theme,
   t,
   onOpenChange,
 }: {
   request: ForwardRequest;
   currentHostId: string;
+  compact: boolean;
   theme: Theme;
   t: Translate;
   onOpenChange(open: boolean): void;
@@ -206,8 +208,8 @@ function ForwardAnswerModalBody({
         fontSize: Math.max(11, (theme.fontSize?.sm ?? 12) - 1),
       },
       editor: {
-        minHeight: 130,
-        maxHeight: 260,
+        minHeight: compact ? 84 : 130,
+        maxHeight: compact ? 140 : 260,
         paddingHorizontal: 10,
         paddingVertical: 9,
         borderRadius: 8,
@@ -272,7 +274,7 @@ function ForwardAnswerModalBody({
       },
       disabled: { opacity: 0.5 },
     }),
-    [theme],
+    [theme, compact],
   );
 
   useEffect(() => {
@@ -289,14 +291,8 @@ function ForwardAnswerModalBody({
 
     const fetchLast = async () => {
       try {
-        const page = await paseo.agents.ref(sourceRef).timeline.refetch({
-          direction: "tail",
-          limit: 30,
-          projection: "projected",
-          wholeTurns: true,
-        });
+        const reply = await fetchLastReply(paseo, sourceRef);
         if (cancelled) return;
-        const reply = extractLastAssistantMessage(page.entries);
         if (!reply) {
           setLoadError(t("forward.empty"));
         } else {
@@ -506,12 +502,14 @@ function ForwardAnswerModalBody({
 export const ForwardAnswerModal = memo(function ForwardAnswerModal({
   request,
   currentHostId,
+  compact,
   theme,
   t,
   onClose,
 }: {
   request: ForwardRequest | null;
   currentHostId: string;
+  compact: boolean;
   theme: Theme;
   t: Translate;
   onClose(): void;
@@ -533,6 +531,7 @@ export const ForwardAnswerModal = memo(function ForwardAnswerModal({
       <ForwardAnswerModalBody
         request={request}
         currentHostId={currentHostId}
+        compact={compact}
         theme={theme}
         t={t}
         onOpenChange={onOpenChange}

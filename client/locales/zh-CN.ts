@@ -275,4 +275,15 @@ export const zhCN = {
     pickerButton: "已置顶与最近组合",
     empty: "暂无已置顶或最近的组合。",
   },
+  secondOpinion: {
+    menuLabel: "征求第二意见…",
+    modalTitle: "第二意见",
+    hint: "在同一工作区中新建对话，并在另一个窗格中打开。",
+    messageLabel: "要发送的消息",
+    prefix: "请对另一个智能体的以下回复给出第二意见，指出其中的错误、疏漏和更好的方案。不要修改任何文件。\n\n",
+    submit: "创建并发送",
+  },
+  newSession: {
+    message: "新会话：{{title}}",
+  },
 } satisfies TranslationMessages;

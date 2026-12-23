@@ -11,6 +11,7 @@ import { useSplitTranslation } from "./i18n";
 import { LinkedConversationsControl } from "./linked-conversations";
 import { ConversationPicker, type PickedConversation } from "./picker";
 import { canOpenPairsModal, RecentPairsBar } from "./recent-pairs";
+import { canAskSecondOpinion } from "./second-opinion-modal";
 import {
   formatConversationLabels,
   isHostOffline,
@@ -62,6 +63,7 @@ export interface SlotActions {
   onCycleComposer(side: Side): void;
   onToggleMaximize(side: Side): void;
   onForward?(side: Side): void;
+  onSecondOpinion?(side: Side): void;
   onBroadcast?(): void;
   onTogglePinPair?(): void;
   onOpenPairs?(): void;
@@ -113,7 +115,8 @@ export function useSlotStyles(theme: Theme, compact: boolean) {
       heading: { flex: 1, minWidth: 0 },
       titleLine: { flexDirection: "row" as const, alignItems: "center" as const, gap: 6 },
       title: { flexShrink: 1, color: theme.colors.foreground, fontSize: theme.fontSize?.sm ?? 13 },
-      subtitle: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize?.sm ?? 12 },
+      subtitleLine: { flexDirection: "row" as const, alignItems: "center" as const, gap: 4 },
+      subtitle: { flexShrink: 1, color: theme.colors.foregroundMuted, fontSize: theme.fontSize?.sm ?? 12 },
       dot: { width: 8, height: 8, borderRadius: 4 },
       actions: { flexDirection: "row" as const, alignItems: "center" as const, gap: 2 },
       actionSeparator: {
@@ -325,9 +328,11 @@ function useSummaryFromRef(
   const effectiveHostId = target ? targetHostId(target, fallbackHostId) : null;
   const agent = useAgent(agentRef ?? "", selectSlotAgent);
   const workspace = useWorkspace(agent ? agent.workspace : "", selectWorkspaceDisplay);
-  const { labels: hostLabels, statuses: hostStatuses, multiHost } = useHostInfo();
+  const { labels: hostLabels, statuses: hostStatuses, styles: hostStyles, multiHost } = useHostInfo();
   const hostLabel = effectiveHostId ? (hostLabels.get(effectiveHostId) ?? effectiveHostId) : null;
   const hostStatus = effectiveHostId ? (hostStatuses.get(effectiveHostId) ?? null) : null;
+  const hostStyle =
+    multiHost && effectiveHostId ? (hostStyles.get(effectiveHostId) ?? null) : null;
   const labels = formatConversationLabels({
     agent,
     workspace,
@@ -341,6 +346,7 @@ function useSummaryFromRef(
     effectiveHostId: effectiveHostId ?? fallbackHostId,
     hostLabel: hostLabel ?? fallbackHostId,
     hostStatus,
+    hostStyle,
     title: target ? labels.primary : null,
     project: labels.project,
     workspaceTitle: labels.workspaceTitle,
@@ -362,6 +368,7 @@ export const ConversationSlot = memo(function ConversationSlot({
   hidden = false,
   preferAgentTitle = false,
   canForward = false,
+  canSecondOpinion = false,
   canSwap = false,
   showSwapInMenu = false,
   pairPinned = false,
@@ -385,6 +392,7 @@ export const ConversationSlot = memo(function ConversationSlot({
   hidden?: boolean;
   preferAgentTitle?: boolean;
   canForward?: boolean;
+  canSecondOpinion?: boolean;
   canSwap?: boolean;
   showSwapInMenu?: boolean;
   pairPinned?: boolean;
@@ -417,21 +425,21 @@ export const ConversationSlot = memo(function ConversationSlot({
   }, [chatReady]);
 
   const place = [summary.workspaceTitle ?? summary.project, summary.host].filter(Boolean).join(" · ");
-  const heading =
-    compact && orientation === "horizontal" && !preferAgentTitle && !summary.agent?.parentAgentId
-      ? place || summary.agentTitle || summary.title
-      : summary.title;
-  const subtitle =
-    compact && orientation === "horizontal" && !preferAgentTitle && !summary.agent?.parentAgentId
-      ? [summary.status, place ? summary.agentTitle : null].filter(Boolean).join(" · ")
-      : [
-          summary.workspaceTitle ?? summary.project,
-          summary.host,
-          summary.status,
-          summary.agentTitle,
-        ]
-          .filter(Boolean)
-          .join(" · ");
+  const compactPlaceHeading =
+    compact && orientation === "horizontal" && !preferAgentTitle && !summary.agent?.parentAgentId;
+  const heading = compactPlaceHeading ? place || summary.agentTitle || summary.title : summary.title;
+  const subtitle = compactPlaceHeading
+    ? [summary.status, place ? summary.agentTitle : null].filter(Boolean).join(" · ")
+    : [
+        summary.workspaceTitle ?? summary.project,
+        summary.host,
+        summary.status,
+        summary.agentTitle,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+  const showHostIconInHeading = Boolean(compactPlaceHeading && summary.host && summary.hostStyle);
+  const showHostIconInSubtitle = Boolean(!compactPlaceHeading && summary.host && summary.hostStyle);
 
   const hostOffline = isHostOffline(summary.hostStatus);
   const missingSettled = useMissingSettled(
@@ -460,8 +468,19 @@ export const ConversationSlot = memo(function ConversationSlot({
   const showPinPairAction = Boolean(canForward && otherTarget && actions.onTogglePinPair);
   const showPairsAction = Boolean(canOpenPairsModal && hasSavedPairs && actions.onOpenPairs);
   const showSwapAction = Boolean(canSwap && actions.onSwap && (maximized || showSwapInMenu));
+  const showSecondOpinionAction = Boolean(
+    canSecondOpinion &&
+      canAskSecondOpinion &&
+      summary.agent &&
+      actions.onSecondOpinion &&
+      !hostOffline &&
+      !missingSettled,
+  );
   const showOpenNativeAction = Boolean(navigation && summary.agent && !hostOffline);
-  const conversationMenuCount = (showForwardAction ? 1 : 0) + (showOpenNativeAction ? 1 : 0);
+  const conversationMenuCount =
+    (showForwardAction ? 1 : 0) +
+    (showSecondOpinionAction ? 1 : 0) +
+    (showOpenNativeAction ? 1 : 0);
   const pairMenuCount =
     (showBroadcastAction ? 1 : 0) +
     (showPinPairAction ? 1 : 0) +
@@ -530,6 +549,13 @@ export const ConversationSlot = memo(function ConversationSlot({
                 color={theme.colors.foregroundMuted}
               />
             ) : null}
+            {showHostIconInHeading && summary.hostStyle ? (
+              <Icon
+                name={summary.hostStyle.icon}
+                size={12}
+                color={hostOffline ? theme.colors.statusDanger : summary.hostStyle.color}
+              />
+            ) : null}
             <Text
               style={styles.title}
               numberOfLines={1}
@@ -540,9 +566,22 @@ export const ConversationSlot = memo(function ConversationSlot({
             <Icon name="ChevronDown" size={13} color={theme.colors.foregroundMuted} />
           </View>
           {subtitle ? (
-            <Text style={styles.subtitle} numberOfLines={1}>
-              {subtitle}
-            </Text>
+            showHostIconInSubtitle && summary.hostStyle ? (
+              <View style={styles.subtitleLine}>
+                <Icon
+                  name={summary.hostStyle.icon}
+                  size={11}
+                  color={hostOffline ? theme.colors.statusDanger : summary.hostStyle.color}
+                />
+                <Text style={styles.subtitle} numberOfLines={1}>
+                  {subtitle}
+                </Text>
+              </View>
+            ) : (
+              <Text style={styles.subtitle} numberOfLines={1}>
+                {subtitle}
+              </Text>
+            )
           ) : null}
         </Pressable>
         <View style={styles.actions}>
@@ -647,6 +686,19 @@ export const ConversationSlot = memo(function ConversationSlot({
                 >
                   <Icon name="Forward" size={ACTION_ICON_SIZE} color={theme.colors.foregroundMuted} />
                   <Text style={menuRowStyle.label}>{forwardTitle}</Text>
+                </Pressable>
+              ) : null}
+              {showSecondOpinionAction ? (
+                <Pressable
+                  accessibilityRole="button"
+                  style={menuRowStyle.row}
+                  onPress={() => {
+                    setMenuOpen(false);
+                    actions.onSecondOpinion?.(side);
+                  }}
+                >
+                  <Icon name="Scale" size={ACTION_ICON_SIZE} color={theme.colors.foregroundMuted} />
+                  <Text style={menuRowStyle.label}>{t("secondOpinion.menuLabel")}</Text>
                 </Pressable>
               ) : null}
               {showOpenNativeAction && navigation ? (
@@ -826,6 +878,7 @@ export const PickerSlot = memo(function PickerSlot({
   onOpenPair,
   onTogglePinPair,
   onOpenPairs,
+  onOpenNative,
   styles,
   theme,
   layout,
@@ -847,6 +900,7 @@ export const PickerSlot = memo(function PickerSlot({
   onOpenPair?(pair: RecentPair): void;
   onTogglePinPair?(pair: RecentPair): void;
   onOpenPairs?(): void;
+  onOpenNative?(side: Side, knownAgentKeys: ReadonlySet<string>): void;
   styles: SlotStyles;
   theme: Theme;
   layout: PluginScreenProps["layout"];
@@ -871,6 +925,10 @@ export const PickerSlot = memo(function PickerSlot({
   const handlePick = useCallback(
     (picked: PickedConversation) => onPick(side, picked),
     [onPick, side],
+  );
+  const handleOpenNative = useCallback(
+    (knownAgentKeys: ReadonlySet<string>) => onOpenNative?.(side, knownAgentKeys),
+    [onOpenNative, side],
   );
   const hasInlinePairsBar = Boolean(
     ((recentPairs && recentPairs.length > 0) || (pinnedPairs && pinnedPairs.length > 0)) &&
@@ -932,6 +990,7 @@ export const PickerSlot = memo(function PickerSlot({
           currentHostId={fallbackHostId}
           onOpenPairs={toolbarOnOpenPairs}
           hasPinnedPairs={hasPinnedPairs}
+          onOpenNative={onOpenNative ? handleOpenNative : undefined}
           onPick={handlePick}
         />
       </Suspense>

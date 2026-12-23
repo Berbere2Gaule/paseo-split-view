@@ -1,7 +1,7 @@
 import type { PluginProjectSnapshot, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
 import type { PluginHostProps, ProjectRef, WorkspaceRef } from "@getpaseo/plugin/client";
 import {
-  getPaseoClient,
+  useAgents,
   usePaseo,
   useProject,
   useProjects,
@@ -12,10 +12,9 @@ import {
   Icon,
   Modal,
   ProjectIcon,
-  ProviderIcon,
   TextInput as HostTextInput,
 } from "@getpaseo/plugin/client/ui";
-import { memo, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -24,14 +23,14 @@ import {
   TextInput as NativeTextInput,
   View,
 } from "react-native";
+import { createFormStyles } from "./form-styles";
 import type { Translate } from "./i18n";
+import { ProviderModelFields, rememberProviderChoice, useProviderChoice } from "./provider-choice";
 import { fold, useHostInfo } from "./status";
-import { resolveSelectableProviders, type ResolvedProvider } from "./store";
 
 type Theme = PluginHostProps["theme"];
 
 const hasModal = typeof Modal === "function";
-const hasProviderIcon = typeof ProviderIcon === "function";
 const hasProjectIcon = typeof ProjectIcon === "function";
 const Input = HostTextInput ?? NativeTextInput;
 
@@ -54,6 +53,7 @@ type Destination =
 
 const EMPTY_WORKSPACE_QUERY = { where: () => false };
 const EMPTY_PROJECT_QUERY = { where: () => false };
+const EMPTY_AGENT_QUERY = { where: () => false };
 
 const compareWorkspaceRecency = (a: PluginWorkspaceSnapshot, b: PluginWorkspaceSnapshot) =>
   (b.lastPromptAt ?? b.createdAt ?? "").localeCompare(a.lastPromptAt ?? a.createdAt ?? "");
@@ -122,55 +122,6 @@ function shortenPath(directory: string | null | undefined): string | null {
   const parts = trimmed.split(/[\\/]/).filter(Boolean);
   if (parts.length <= 3) return trimmed;
   return `${parts[0]}${sep}…${sep}${parts[parts.length - 2]}${sep}${parts[parts.length - 1]}`;
-}
-
-let lastProviderId: string | null = null;
-const lastModelByProvider = new Map<string, string>();
-
-function ChoicePill({
-  label,
-  active,
-  icon,
-  theme,
-  onPress,
-}: {
-  label: string;
-  active: boolean;
-  icon?: ReactNode;
-  theme: Theme;
-  onPress(): void;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ selected: active }}
-      accessibilityLabel={label}
-      onPress={onPress}
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 6,
-        paddingHorizontal: 11,
-        paddingVertical: 6,
-        borderRadius: 999,
-        borderWidth: 1,
-        borderColor: active ? theme.colors.accent : theme.colors.border,
-        backgroundColor: active ? theme.colors.surface2 : theme.colors.surface0,
-        maxWidth: "100%",
-      }}
-    >
-      {icon ?? null}
-      <Text
-        style={{
-          color: active ? theme.colors.foreground : theme.colors.foregroundMuted,
-          fontSize: theme.fontSize?.sm ?? 13,
-          flexShrink: 1,
-        }}
-      >
-        {label}
-      </Text>
-    </Pressable>
-  );
 }
 
 const ProjectOptionRow = memo(function ProjectOptionRow({
@@ -338,6 +289,7 @@ function NewConversationModalBody({
   defaultWorkspace,
   fromOtherPane,
   currentHostId,
+  onOpenNative,
   onCreated,
 }: {
   onOpenChange(open: boolean): void;
@@ -346,6 +298,7 @@ function NewConversationModalBody({
   defaultWorkspace?: DefaultWorkspaceHint | null;
   fromOtherPane?: boolean;
   currentHostId?: string;
+  onOpenNative?(knownAgentKeys: ReadonlySet<string>): void;
   onCreated(created: CreatedConversation): void;
 }) {
   const paseo = usePaseo();
@@ -353,50 +306,16 @@ function NewConversationModalBody({
   const [chosenDest, setChosenDest] = useState<Destination | null>(null);
   const [pickingDest, setPickingDest] = useState(false);
   const [query, setQuery] = useState("");
-  const [providers, setProviders] = useState<readonly ResolvedProvider[]>([]);
-  const [loadingProviders, setLoadingProviders] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [chosenProviderId, setChosenProviderId] = useState<string | null>(null);
-  const [chosenModelId, setChosenModelId] = useState<string | null>(null);
-  const [pickingModel, setPickingModel] = useState(false);
-  const [showAllModels, setShowAllModels] = useState(false);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
   const styles = useMemo(
     () => ({
-      footer: {
-        paddingTop: 12,
-        borderTopWidth: 1,
-        borderColor: theme.colors.border,
-      },
-      group: { marginBottom: 14 },
-      fieldLabel: {
-        color: theme.colors.foreground,
-        fontSize: theme.fontSize?.sm ?? 13,
-        marginBottom: 6,
-      },
-      workspaceCard: {
-        flexDirection: "row" as const,
-        alignItems: "center" as const,
-        gap: 10,
-        paddingHorizontal: 11,
-        paddingVertical: 9,
-        borderRadius: 8,
-        borderWidth: 1,
-        borderColor: theme.colors.border,
-        backgroundColor: theme.colors.surface1,
-      },
-      workspaceBody: { flex: 1, minWidth: 0, gap: 2 },
+      ...createFormStyles(theme),
       workspaceTitleRow: {
         flexDirection: "row" as const,
         alignItems: "center" as const,
         gap: 6,
-      },
-      workspaceTitle: {
-        flexShrink: 1,
-        color: theme.colors.foreground,
-        fontSize: theme.fontSize?.base ?? 14,
       },
       sameBadge: {
         paddingHorizontal: 6,
@@ -408,18 +327,6 @@ function NewConversationModalBody({
       },
       workspaceSubtitle: {
         color: theme.colors.foregroundMuted,
-        fontSize: theme.fontSize?.sm ?? 12,
-      },
-      changeBtn: {
-        paddingHorizontal: 9,
-        paddingVertical: 5,
-        borderRadius: 6,
-        borderWidth: 1,
-        borderColor: theme.colors.border,
-        backgroundColor: theme.colors.surface0,
-      },
-      changeBtnText: {
-        color: theme.colors.foreground,
         fontSize: theme.fontSize?.sm ?? 12,
       },
       wsPickerBox: {
@@ -470,55 +377,6 @@ function NewConversationModalBody({
         flex: 1,
         color: theme.colors.accent,
         fontSize: theme.fontSize?.sm ?? 13,
-      },
-      pills: {
-        flexDirection: "row" as const,
-        flexWrap: "wrap" as const,
-        gap: 6,
-      },
-      statusRow: {
-        flexDirection: "row" as const,
-        alignItems: "center" as const,
-        gap: 8,
-        paddingVertical: 6,
-      },
-      muted: {
-        color: theme.colors.foregroundMuted,
-        fontSize: theme.fontSize?.sm ?? 13,
-        flexShrink: 1,
-      },
-      moreBtn: {
-        alignSelf: "flex-start" as const,
-        marginTop: 6,
-        paddingVertical: 4,
-        paddingHorizontal: 2,
-      },
-      moreBtnText: {
-        color: theme.colors.accent,
-        fontSize: theme.fontSize?.sm ?? 12,
-      },
-      errorText: {
-        color: theme.colors.statusDanger,
-        fontSize: theme.fontSize?.sm ?? 12,
-        marginBottom: 10,
-      },
-      submitBtn: {
-        marginTop: 4,
-        paddingVertical: 10,
-        paddingHorizontal: 14,
-        borderRadius: 8,
-        backgroundColor: theme.colors.accent,
-        flexDirection: "row" as const,
-        alignItems: "center" as const,
-        justifyContent: "center" as const,
-        gap: 6,
-      },
-      submitBtnDisabled: { opacity: 0.5 },
-      submitText: {
-        color: theme.colors.accentForeground,
-        fontSize: theme.fontSize?.sm ?? 13,
-        flexShrink: 1,
-        textAlign: "center" as const,
       },
     }),
     [theme],
@@ -665,98 +523,30 @@ function NewConversationModalBody({
         ? (selectedProject?.rootPath ?? null)
         : null;
 
-  useEffect(() => {
-    if (!destinationReady || !selectedHostId || !selectedDir) {
-      setProviders([]);
-      setLoadingProviders(false);
-      setLoadError(null);
-      return;
-    }
-
-    let cancelled = false;
-    setLoadingProviders(true);
-    setLoadError(null);
-    setCreateError(null);
-
-    const load = async () => {
-      try {
-        const client =
-          selectedHostId === currentHostId
-            ? paseo
-            : typeof getPaseoClient === "function"
-              ? getPaseoClient(selectedHostId)
-              : paseo;
-        const snap = await client.providers.snapshot({ cwd: selectedDir });
-        if (cancelled) return;
-        const immediate = resolveSelectableProviders(snap.entries);
-        setProviders(immediate);
-
-        if (snap.entries.some((entry) => entry.status === "loading")) {
-          const readySnap = await client.providers.waitForReady({
-            cwd: selectedDir,
-            timeoutMs: 15_000,
-          });
-          if (cancelled) return;
-          setProviders(resolveSelectableProviders(readySnap.entries));
-        }
-        if (!cancelled) setLoadingProviders(false);
-      } catch (cause) {
-        if (cancelled) return;
-        setProviders([]);
-        setLoadError(cause instanceof Error ? cause.message : String(cause));
-        setLoadingProviders(false);
-      }
-    };
-
-    void load();
-    return () => {
-      cancelled = true;
-    };
-  }, [destinationReady, selectedHostId, selectedDir, currentHostId, paseo]);
-
-  const selectedProvider = useMemo(() => {
-    if (providers.length === 0) return null;
-    const preferred = chosenProviderId ?? lastProviderId;
-    if (preferred) {
-      const match = providers.find((p) => p.id === preferred);
-      if (match) return match;
-    }
-    return providers[0];
-  }, [providers, chosenProviderId]);
-
-  const selectedModelId = useMemo(() => {
-    if (!selectedProvider) return null;
-    const allModels = [...selectedProvider.primaryModels, ...selectedProvider.extraModels];
-    const preferred = chosenModelId ?? lastModelByProvider.get(selectedProvider.id) ?? null;
-    if (preferred && allModels.some((m) => m.id === preferred)) return preferred;
-    return selectedProvider.defaultModelId;
-  }, [selectedProvider, chosenModelId]);
+  const clearCreateError = useCallback(() => setCreateError(null), []);
+  const providerState = useProviderChoice({
+    hostId: destinationReady ? selectedHostId : null,
+    cwd: destinationReady ? selectedDir : null,
+    currentHostId,
+    onChange: clearCreateError,
+  });
+  const { choice, collapse: collapseModels } = providerState;
 
   const handleSelectWorkspace = useCallback((ref: WorkspaceRef) => {
     setChosenDest({ kind: "workspace", ref });
     setPickingDest(false);
-    setPickingModel(false);
+    collapseModels();
     setQuery("");
-    setShowAllModels(false);
     setCreateError(null);
-  }, []);
+  }, [collapseModels]);
 
   const handleSelectProject = useCallback((ref: ProjectRef) => {
     setChosenDest({ kind: "project", ref });
     setPickingDest(false);
-    setPickingModel(false);
+    collapseModels();
     setQuery("");
-    setShowAllModels(false);
     setCreateError(null);
-  }, []);
-
-  const handleSelectProvider = useCallback((provider: ResolvedProvider) => {
-    setChosenProviderId(provider.id);
-    setChosenModelId(lastModelByProvider.get(provider.id) ?? provider.defaultModelId);
-    setPickingModel(false);
-    setShowAllModels(false);
-    setCreateError(null);
-  }, []);
+  }, [collapseModels]);
 
   // Delegate "browse host folders / create a brand-new workspace" to Paseo's native New Workspace screen.
   const nativeProjectRef = useMemo<ProjectRef | null>(() => {
@@ -769,22 +559,31 @@ function NewConversationModalBody({
     return allProjects[0] ?? null;
   }, [activeDest, selectedProject, selectedWorkspace, selectedHostId, allProjects]);
 
+  // Listed while the modal is open, to recognize the session the native screen creates.
+  const tracksNative = Boolean(onOpenNative);
+  const knownAgentsQuery = useMemo(
+    () =>
+      tracksNative && onlineHostIds.length > 0 ? { hosts: onlineHostIds } : EMPTY_AGENT_QUERY,
+    [tracksNative, onlineHostIds],
+  );
+  const knownAgents = useAgents(knownAgentsQuery);
+
   const handleOpenNativeNewWorkspace = useCallback(() => {
     if (!nativeProjectRef) return;
     onOpenChange(false);
+    onOpenNative?.(new Set(knownAgents.map((ref) => ref.key)));
     paseo.projects.ref(nativeProjectRef).open();
-  }, [nativeProjectRef, onOpenChange, paseo]);
+  }, [nativeProjectRef, onOpenChange, onOpenNative, knownAgents, paseo]);
 
   const handleCreate = useCallback(async () => {
-    if (!destinationReady || !selectedProvider || !selectedModelId || creating || pickingDest) return;
+    if (!destinationReady || !choice || creating || pickingDest) return;
     setCreating(true);
     setCreateError(null);
-    const config = { provider: `${selectedProvider.id}/${selectedModelId}` };
+    const config = { provider: `${choice.providerId}/${choice.modelId}` };
     try {
       if (activeDest?.kind === "workspace" && selectedWorkspace) {
         const created = await paseo.workspaces.ref(selectedWorkspace.ref).agents.create({ config });
-        lastProviderId = selectedProvider.id;
-        lastModelByProvider.set(selectedProvider.id, selectedModelId);
+        rememberProviderChoice(choice);
         onOpenChange(false);
         onCreated({
           agentId: created.id,
@@ -796,8 +595,7 @@ function NewConversationModalBody({
       if (activeDest?.kind === "project" && selectedProject) {
         const wsHandle = await paseo.projects.ref(selectedProject.ref).createWorkspace();
         const created = await wsHandle.agents.create({ config });
-        lastProviderId = selectedProvider.id;
-        lastModelByProvider.set(selectedProvider.id, selectedModelId);
+        rememberProviderChoice(choice);
         onOpenChange(false);
         onCreated({
           agentId: created.id,
@@ -811,8 +609,7 @@ function NewConversationModalBody({
     }
   }, [
     destinationReady,
-    selectedProvider,
-    selectedModelId,
+    choice,
     creating,
     pickingDest,
     activeDest,
@@ -822,27 +619,6 @@ function NewConversationModalBody({
     onOpenChange,
     onCreated,
   ]);
-
-  const selectedModelLabel = useMemo(() => {
-    if (!selectedProvider || !selectedModelId) return null;
-    const all = [...selectedProvider.primaryModels, ...selectedProvider.extraModels];
-    return all.find((m) => m.id === selectedModelId)?.label ?? selectedModelId;
-  }, [selectedProvider, selectedModelId]);
-
-  const displayedModels = useMemo(() => {
-    if (!selectedProvider) return [];
-    if (showAllModels) {
-      return [...selectedProvider.primaryModels, ...selectedProvider.extraModels];
-    }
-    if (
-      selectedModelId &&
-      !selectedProvider.primaryModels.some((m) => m.id === selectedModelId)
-    ) {
-      const extraMatch = selectedProvider.extraModels.find((m) => m.id === selectedModelId);
-      if (extraMatch) return [extraMatch, ...selectedProvider.primaryModels];
-    }
-    return selectedProvider.primaryModels;
-  }, [selectedProvider, showAllModels, selectedModelId]);
 
   const selectedFolderTitle =
     activeDest?.kind === "project"
@@ -883,7 +659,7 @@ function NewConversationModalBody({
     Boolean(nativeProjectRef);
 
   const canSubmit = Boolean(
-    destinationReady && selectedProvider && selectedModelId && !creating && !pickingDest,
+    destinationReady && choice && !creating && !pickingDest,
   );
 
   return (
@@ -1051,102 +827,7 @@ function NewConversationModalBody({
             ) : null}
           </View>
 
-          <View style={styles.group}>
-            <Text style={styles.fieldLabel}>{t("create.provider")}</Text>
-            {loadingProviders && providers.length === 0 ? (
-              <View style={styles.statusRow}>
-                <ActivityIndicator size="small" color={theme.colors.foregroundMuted} />
-                <Text style={styles.muted}>{t("create.loadingProviders")}</Text>
-              </View>
-            ) : providers.length === 0 ? (
-              <Text style={styles.muted}>{loadError ?? t("create.noProviders")}</Text>
-            ) : (
-              <View style={styles.pills}>
-                {providers.map((provider) => {
-                  const active = selectedProvider?.id === provider.id;
-                  return (
-                    <ChoicePill
-                      key={provider.id}
-                      label={provider.label}
-                      active={active}
-                      icon={
-                        hasProviderIcon ? (
-                          <ProviderIcon
-                            provider={provider.id}
-                            hostId={selectedHostId ?? undefined}
-                            size={14}
-                            color={active ? theme.colors.foreground : theme.colors.foregroundMuted}
-                          />
-                        ) : undefined
-                      }
-                      theme={theme}
-                      onPress={() => handleSelectProvider(provider)}
-                    />
-                  );
-                })}
-              </View>
-            )}
-          </View>
-
-          {selectedProvider && displayedModels.length > 0 ? (
-            <View style={styles.group}>
-              <Text style={styles.fieldLabel}>{t("create.model")}</Text>
-              <View style={styles.workspaceCard}>
-                <Icon name="Sparkles" size={15} color={theme.colors.foregroundMuted} />
-                <View style={styles.workspaceBody}>
-                  <Text style={styles.workspaceTitle} numberOfLines={1}>
-                    {selectedModelLabel ?? selectedModelId}
-                  </Text>
-                </View>
-                {selectedProvider.primaryModels.length + selectedProvider.extraModels.length > 1 ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={
-                      pickingModel ? t("common.close") : t("create.changeModel")
-                    }
-                    style={styles.changeBtn}
-                    onPress={() => setPickingModel((open) => !open)}
-                  >
-                    <Text style={styles.changeBtnText}>
-                      {pickingModel ? t("common.close") : t("create.changeModel")}
-                    </Text>
-                  </Pressable>
-                ) : null}
-              </View>
-              {pickingModel ? (
-                <View style={{ marginTop: 8 }}>
-                  <View style={styles.pills}>
-                    {displayedModels.map((model) => (
-                      <ChoicePill
-                        key={model.id}
-                        label={model.label}
-                        active={selectedModelId === model.id}
-                        theme={theme}
-                        onPress={() => {
-                          setChosenModelId(model.id);
-                          setPickingModel(false);
-                          setCreateError(null);
-                        }}
-                      />
-                    ))}
-                  </View>
-                  {selectedProvider.extraModels.length > 0 ? (
-                    <Pressable
-                      accessibilityRole="button"
-                      style={styles.moreBtn}
-                      onPress={() => setShowAllModels((value) => !value)}
-                    >
-                      <Text style={styles.moreBtnText}>
-                        {showAllModels
-                          ? t("create.showFewerModels")
-                          : t("create.showMoreModels", { count: selectedProvider.extraModels.length })}
-                      </Text>
-                    </Pressable>
-                  ) : null}
-                </View>
-              ) : null}
-            </View>
-          ) : null}
+          <ProviderModelFields state={providerState} hostId={selectedHostId} theme={theme} t={t} />
 
           <View style={styles.footer}>
             {createError ? <Text style={styles.errorText}>{createError}</Text> : null}
@@ -1182,6 +863,7 @@ export const NewConversationModal = memo(function NewConversationModal({
   defaultWorkspace,
   fromOtherPane,
   currentHostId,
+  onOpenNative,
   onCreated,
 }: {
   open: boolean;
@@ -1191,6 +873,7 @@ export const NewConversationModal = memo(function NewConversationModal({
   defaultWorkspace?: DefaultWorkspaceHint | null;
   fromOtherPane?: boolean;
   currentHostId?: string;
+  onOpenNative?(knownAgentKeys: ReadonlySet<string>): void;
   onCreated(created: CreatedConversation): void;
 }) {
   if (!hasModal || !open) return null;
@@ -1208,6 +891,7 @@ export const NewConversationModal = memo(function NewConversationModal({
         defaultWorkspace={defaultWorkspace}
         fromOtherPane={fromOtherPane}
         currentHostId={currentHostId}
+        onOpenNative={onOpenNative}
         onCreated={onCreated}
       />
     </Modal>
