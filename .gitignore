@@ -2,3 +2,20 @@ node_modules/
 .DS_Store
 Thumbs.db
 *.log
+*.tmp
+tmp/
+dist/
+coverage/
+pnpm-lock.yaml
+
+# Secrets & keys
+.env
+.env.*
+*.pem
+*.key
+
+# Local agent instructions & state
+AGENTS.md
+CLAUDE.md
+.claude/
+.gemini/
