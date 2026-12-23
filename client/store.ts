@@ -31,12 +31,14 @@ import {
 import { layoutSettings, type LayoutSettings } from "../shared/settings";
 
 export {
+  agentUrgencyPriority,
   applyForwardPrefix,
   assignAgent,
   buildProjectLabels,
   clampRatio,
   clampRatioForSize,
   commitCompareSession,
+  compareAgentUrgency,
   composerPropFor,
   computeConversationLabels,
   createSplitStoreCore,
@@ -48,13 +50,23 @@ export {
   formatProviderName,
   isNewNativeSession,
   isPairPinned,
+  matchesPeriodFilter,
+  MAX_COLLAPSED_GROUPS,
   MAX_PINNED_PAIRS,
+  MAX_PINNED_PROJECTS,
   MAX_RECENT_PAIRS,
   mergeHydratedLayout,
   minPaneWidthForSize,
   nextComposerMode,
+  normalizeGroupCollapseKey,
+  normalizeProjectKey,
   normalizeTarget,
   other,
+  OTHER_PROJECT_KEY,
+  pendingNativeAfterAssign,
+  pendingNativeAfterSwap,
+  PERIOD_FILTER_VALUES,
+  periodCutoffMs,
   pickSecondOpinionChoice,
   PLACEMENTS,
   placementOrientation,
@@ -69,26 +81,34 @@ export {
   sameRecentPair,
   sameRecentPairs,
   sameSplitUi,
+  sameStringList,
   sameTarget,
+  setCollapsedGroupsForKeys,
   shouldCaptureUndo,
   sideFacing,
   SIDES,
   sidePlacement,
+  sortPickerGroups,
+  sortProjectOptions,
   splitUiAfterSwap,
   splitUiForCompare,
   splitUiForFocus,
   startCompareSession,
   targetHostId,
   targetKey,
+  toggleCollapsedGroup,
   togglePinnedPair,
+  togglePinnedProject,
   withAgent,
   type AgentTarget,
+  type AgentUrgencyFields,
   type CompareSession,
   type ComposerMode,
   type ComposerModes,
   type ConversationLabelInput,
   type ConversationLabels,
   type PendingNativeSession,
+  type PeriodFilter,
   type Placement,
   type ProjectGroupEntry,
   type ProjectOption,
@@ -126,6 +146,8 @@ const composerListeners = new Set<() => void>();
 const prefsListeners = new Set<() => void>();
 const recentPairsListeners = new Set<() => void>();
 const pinnedPairsListeners = new Set<() => void>();
+const pinnedProjectsListeners = new Set<() => void>();
+const collapsedGroupsListeners = new Set<() => void>();
 const undoListeners = new Set<() => void>();
 const uiListeners = new Set<() => void>();
 const nativeListeners = new Set<() => void>();
@@ -143,6 +165,8 @@ function dispatchChanges(changes: SplitStoreChanges) {
   if (changes.prefs) notify(prefsListeners);
   if (changes.recentPairs) notify(recentPairsListeners);
   if (changes.pinnedPairs) notify(pinnedPairsListeners);
+  if (changes.pinnedProjects) notify(pinnedProjectsListeners);
+  if (changes.collapsedGroups) notify(collapsedGroupsListeners);
   if (changes.undo) notify(undoListeners);
   if (changes.loaded) notify(loadedListeners);
   if (
@@ -152,7 +176,9 @@ function dispatchChanges(changes: SplitStoreChanges) {
     changes.composer ||
     changes.prefs ||
     changes.recentPairs ||
-    changes.pinnedPairs
+    changes.pinnedPairs ||
+    changes.pinnedProjects ||
+    changes.collapsedGroups
   ) {
     notify(stateListeners);
   }
@@ -231,6 +257,14 @@ export function getPinnedPairs(): readonly RecentPair[] {
   return core.getPinnedPairs();
 }
 
+export function getPinnedProjects(): readonly string[] {
+  return core.getPinnedProjects();
+}
+
+export function getCollapsedGroups(): readonly string[] {
+  return core.getCollapsedGroups();
+}
+
 export function getUndoSnapshot(): UndoSnapshot | null {
   return core.getUndoSnapshot();
 }
@@ -285,6 +319,18 @@ export function togglePinPair(
   fallbackHostId?: string,
 ): boolean {
   return core.togglePinPair(left, right, fallbackHostId);
+}
+
+export function togglePinProject(projectKey: string): boolean {
+  return core.togglePinProject(projectKey);
+}
+
+export function toggleCollapseGroup(groupKey: string): boolean {
+  return core.toggleCollapseGroup(groupKey);
+}
+
+export function setGroupsCollapsed(groupKeys: readonly string[], collapse: boolean) {
+  core.setGroupsCollapsed(groupKeys, collapse);
 }
 
 export function setRatio(ratio: number, orientation: SplitOrientation = core.getOrientation()) {
@@ -426,6 +472,8 @@ const subscribeComposer = subscribeTo(composerListeners);
 const subscribePrefs = subscribeTo(prefsListeners);
 const subscribeRecentPairs = subscribeTo(recentPairsListeners);
 const subscribePinnedPairs = subscribeTo(pinnedPairsListeners);
+const subscribePinnedProjects = subscribeTo(pinnedProjectsListeners);
+const subscribeCollapsedGroups = subscribeTo(collapsedGroupsListeners);
 const subscribeUndo = subscribeTo(undoListeners);
 const subscribeUi = subscribeTo(uiListeners);
 const subscribeNative = subscribeTo(nativeListeners);
@@ -464,6 +512,16 @@ export function useRecentPairs(): readonly RecentPair[] {
 /** Subscribes only to the list of pinned conversation pairs. */
 export function usePinnedPairs(): readonly RecentPair[] {
   return useSyncExternalStore(subscribePinnedPairs, getPinnedPairs, getPinnedPairs);
+}
+
+/** Subscribes only to the list of pinned project keys in the picker. */
+export function usePinnedProjects(): readonly string[] {
+  return useSyncExternalStore(subscribePinnedProjects, getPinnedProjects, getPinnedProjects);
+}
+
+/** Subscribes only to the list of collapsed group keys in the picker. */
+export function useCollapsedGroups(): readonly string[] {
+  return useSyncExternalStore(subscribeCollapsedGroups, getCollapsedGroups, getCollapsedGroups);
 }
 
 /** Subscribes only to the transient undo snapshot captured after removing or replacing a slot. */
@@ -515,6 +573,8 @@ export function resetStore() {
   prefsListeners.clear();
   recentPairsListeners.clear();
   pinnedPairsListeners.clear();
+  pinnedProjectsListeners.clear();
+  collapsedGroupsListeners.clear();
   undoListeners.clear();
   uiListeners.clear();
   nativeListeners.clear();
@@ -525,8 +585,11 @@ function toSettingsPayload(): LayoutSettings {
   const payload = core.toSettingsPayload();
   return {
     ...payload,
+    groupSortBy: payload.groupSortBy ?? DEFAULT_PICKER_PREFS.groupSortBy,
     recentPairs: [...payload.recentPairs],
     pinnedPairs: [...payload.pinnedPairs],
+    pinnedProjects: [...(payload.pinnedProjects ?? [])],
+    collapsedGroups: [...(payload.collapsedGroups ?? [])],
   };
 }
 

@@ -7,7 +7,9 @@ import {
   DEFAULT_PICKER_PREFS,
   DEFAULT_RATIO,
   LEGACY_GROUP_BY_VALUES,
+  MAX_COLLAPSED_GROUPS,
   MAX_PINNED_PAIRS,
+  MAX_PINNED_PROJECTS,
   MAX_RATIO,
   MAX_RECENT_PAIRS,
   MIN_RATIO,
@@ -17,12 +19,14 @@ import {
 } from "./logic";
 
 export {
+  agentUrgencyPriority,
   applyForwardPrefix,
   assignAgent,
   buildProjectLabels,
   clampRatio,
   clampRatioForSize,
   commitCompareSession,
+  compareAgentUrgency,
   COMPOSER_MODE_VALUES,
   composerPropFor,
   computeConversationLabels,
@@ -42,7 +46,10 @@ export {
   layoutMatchesSavedRecord,
   layoutToSavedRecord,
   LEGACY_GROUP_BY_VALUES,
+  matchesPeriodFilter,
+  MAX_COLLAPSED_GROUPS,
   MAX_PINNED_PAIRS,
+  MAX_PINNED_PROJECTS,
   MAX_RATIO,
   MAX_RECENT_PAIRS,
   mergeHydratedLayout,
@@ -51,19 +58,31 @@ export {
   MIN_RATIO,
   minPaneWidthForSize,
   NARROW_HORIZONTAL_THRESHOLD,
+  normalizeGroupCollapseKey,
+  normalizeProjectKey,
   normalizeSavedGroupBy,
   ORIENTATION_VALUES,
+  OTHER_PROJECT_KEY,
+  PERIOD_FILTER_VALUES,
+  periodCutoffMs,
   recordRecentPair,
   resolveSelectableProviders,
   samePairMembers,
   sameRatios,
   sameRecentPair,
   sameRecentPairs,
+  sameStringList,
   savedRecordToLayout,
+  setCollapsedGroupsForKeys,
   shouldCaptureUndo,
   SORT_BY_VALUES,
+  sortPickerGroups,
+  sortProjectOptions,
   startCompareSession,
+  toggleCollapsedGroup,
   togglePinnedPair,
+  togglePinnedProject,
+  type AgentUrgencyFields,
   type CompareSession,
   type ComposerMode,
   type ComposerModes,
@@ -73,6 +92,7 @@ export {
   type HydratableLayout,
   type HydrationDirtyFlags,
   type PairWithModes,
+  type PeriodFilter,
   type PersistedLayoutRecord,
   type PersistedPairRecord,
   type PickerPrefs,
@@ -83,6 +103,7 @@ export {
   type RecentPair,
   type ResolvedModel,
   type ResolvedProvider,
+  type SortablePickerGroup,
   type SortBy,
   type SplitOrientation,
   type SplitRatios,
@@ -127,6 +148,10 @@ export const layoutSettings = defineSettings({
       .transform(normalizeSavedGroupBy)
       .catch(DEFAULT_PICKER_PREFS.groupBy)
       .default(DEFAULT_PICKER_PREFS.groupBy),
+    groupSortBy: z
+      .enum(SORT_BY_VALUES)
+      .catch(DEFAULT_PICKER_PREFS.groupSortBy)
+      .default(DEFAULT_PICKER_PREFS.groupSortBy),
     sortBy: z.enum(SORT_BY_VALUES).catch(DEFAULT_PICKER_PREFS.sortBy).default(DEFAULT_PICKER_PREFS.sortBy),
     showSubagents: z
       .boolean()
@@ -162,6 +187,16 @@ export const layoutSettings = defineSettings({
         }),
       )
       .max(MAX_PINNED_PAIRS)
+      .catch([])
+      .default([]),
+    pinnedProjects: z
+      .array(z.string())
+      .max(MAX_PINNED_PROJECTS)
+      .catch([])
+      .default([]),
+    collapsedGroups: z
+      .array(z.string())
+      .max(MAX_COLLAPSED_GROUPS)
       .catch([])
       .default([]),
   }),

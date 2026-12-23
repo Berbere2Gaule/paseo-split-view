@@ -38,8 +38,11 @@ export function normalizeSavedGroupBy(value: string): GroupBy {
   return "none";
 }
 
-export const SORT_BY_VALUES = ["recent", "title"] as const;
+export const SORT_BY_VALUES = ["recent", "urgency", "title"] as const;
 export type SortBy = (typeof SORT_BY_VALUES)[number];
+
+export const PERIOD_FILTER_VALUES = ["all", "today", "week", "month"] as const;
+export type PeriodFilter = (typeof PERIOD_FILTER_VALUES)[number];
 
 export const ORIENTATION_VALUES = ["horizontal", "vertical"] as const;
 export type SplitOrientation = (typeof ORIENTATION_VALUES)[number];
@@ -82,6 +85,7 @@ export function sameComposerModes(a: ComposerModes, b: ComposerModes): boolean {
 
 export interface PickerPrefs {
   groupBy: GroupBy;
+  groupSortBy: SortBy;
   sortBy: SortBy;
   showSubagents: boolean;
   showPreview: boolean;
@@ -90,6 +94,7 @@ export interface PickerPrefs {
 
 export const DEFAULT_PICKER_PREFS: PickerPrefs = {
   groupBy: "none",
+  groupSortBy: "recent",
   sortBy: "recent",
   showSubagents: true,
   showPreview: true,
@@ -203,6 +208,7 @@ export function fold(text: string | null | undefined): string {
 export function samePickerPrefs(a: PickerPrefs, b: PickerPrefs): boolean {
   return (
     a.groupBy === b.groupBy &&
+    a.groupSortBy === b.groupSortBy &&
     a.sortBy === b.sortBy &&
     a.showSubagents === b.showSubagents &&
     a.showPreview === b.showPreview &&
@@ -304,6 +310,8 @@ export interface HydrationDirtyFlags {
   readonly prefs: boolean;
   readonly recentPairs: boolean;
   readonly pinnedPairs: boolean;
+  readonly pinnedProjects?: boolean;
+  readonly collapsedGroups?: boolean;
 }
 
 export interface HydratableLayout {
@@ -315,6 +323,8 @@ export interface HydratableLayout {
   readonly prefs: PickerPrefs;
   readonly recentPairs: readonly RecentPair[];
   readonly pinnedPairs: readonly RecentPair[];
+  readonly pinnedProjects?: readonly string[];
+  readonly collapsedGroups?: readonly string[];
 }
 
 /**
@@ -354,6 +364,12 @@ export function mergeHydratedLayout(
     : saved.recentPairs;
 
   const mergedPinned = dirty.pinnedPairs ? current.pinnedPairs : saved.pinnedPairs;
+  const mergedPinnedProjects = dirty.pinnedProjects
+    ? (current.pinnedProjects ?? [])
+    : (saved.pinnedProjects ?? []);
+  const mergedCollapsedGroups = dirty.collapsedGroups
+    ? (current.collapsedGroups ?? [])
+    : (saved.collapsedGroups ?? []);
 
   return {
     left,
@@ -367,6 +383,8 @@ export function mergeHydratedLayout(
     prefs: dirty.prefs ? current.prefs : saved.prefs,
     recentPairs: mergedRecent,
     pinnedPairs: mergedPinned,
+    pinnedProjects: mergedPinnedProjects,
+    collapsedGroups: mergedCollapsedGroups,
   };
 }
 
@@ -659,6 +677,221 @@ export function buildProjectLabels(
   }
   options.sort((a, b) => a.label.localeCompare(b.label));
   return { options, labels };
+}
+
+export const OTHER_PROJECT_KEY = "__other__";
+export const MAX_PINNED_PROJECTS = 30;
+export const MAX_COLLAPSED_GROUPS = 100;
+
+export function normalizeProjectKey(value: string | null | undefined): string | null {
+  const clean = cleanId(value);
+  if (!clean || clean === OTHER_PROJECT_KEY) return null;
+  return clean;
+}
+
+export function normalizeGroupCollapseKey(value: string | null | undefined): string | null {
+  return cleanId(value);
+}
+
+export function sameStringList(a: readonly string[], b: readonly string[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function parseSavedKeys(
+  entries: readonly string[] | undefined,
+  normalize: (value: string) => string | null,
+  max: number,
+): string[] {
+  if (!entries || entries.length === 0) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of entries) {
+    const clean = normalize(raw);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+/** Toggles a project key in the pinned-projects list, prepending new pins up to MAX_PINNED_PROJECTS. */
+export function togglePinnedProject(
+  pinned: readonly string[],
+  projectKey: string,
+): readonly string[] {
+  const key = normalizeProjectKey(projectKey);
+  if (!key) return pinned;
+  if (pinned.includes(key)) {
+    return pinned.filter((entry) => entry !== key);
+  }
+  return [key, ...pinned].slice(0, MAX_PINNED_PROJECTS);
+}
+
+/** Toggles a grouped section key in the collapsed-groups list. */
+export function toggleCollapsedGroup(
+  collapsed: readonly string[],
+  groupKey: string,
+): readonly string[] {
+  const key = normalizeGroupCollapseKey(groupKey);
+  if (!key) return collapsed;
+  if (collapsed.includes(key)) {
+    return collapsed.filter((entry) => entry !== key);
+  }
+  return [key, ...collapsed].slice(0, MAX_COLLAPSED_GROUPS);
+}
+
+/**
+ * Collapses or expands all given visible group keys while preserving collapsed state for other
+ * grouping modes. Returns the original array reference when nothing changes.
+ */
+export function setCollapsedGroupsForKeys(
+  collapsed: readonly string[],
+  visibleKeys: readonly string[],
+  collapse: boolean,
+): readonly string[] {
+  const normalizedVisible: string[] = [];
+  const visibleSet = new Set<string>();
+  for (const raw of visibleKeys) {
+    const key = normalizeGroupCollapseKey(raw);
+    if (!key || visibleSet.has(key)) continue;
+    visibleSet.add(key);
+    normalizedVisible.push(key);
+  }
+  if (normalizedVisible.length === 0) return collapsed;
+
+  if (!collapse) {
+    const next = collapsed.filter((key) => !visibleSet.has(key));
+    return next.length === collapsed.length ? collapsed : next;
+  }
+
+  const existing = new Set(collapsed);
+  const toAdd = normalizedVisible.filter((key) => !existing.has(key));
+  if (toAdd.length === 0) return collapsed;
+  return [...toAdd, ...collapsed].slice(0, MAX_COLLAPSED_GROUPS);
+}
+
+export interface AgentUrgencyFields {
+  readonly status: string;
+  readonly requiresAttention: boolean;
+  readonly attentionReason: string | null;
+  readonly lastActivityAt: string;
+}
+
+/**
+ * Lower number = more urgent (aligned with Paseo Sidebar+):
+ * 0 = permission / input needed, 1 = error, 2 = attention needed, 3 = running/initializing, 4 = idle.
+ */
+export function agentUrgencyPriority(
+  agent: Pick<AgentUrgencyFields, "status" | "requiresAttention" | "attentionReason">,
+): number {
+  if (agent.attentionReason === "permission") return 0;
+  if (agent.status === "error" || agent.attentionReason === "error") return 1;
+  if (agent.requiresAttention) return 2;
+  if (agent.status === "running" || agent.status === "initializing") return 3;
+  return 4;
+}
+
+/** Sorts agents by urgency priority first, then most recent activity descending. */
+export function compareAgentUrgency(a: AgentUrgencyFields, b: AgentUrgencyFields): number {
+  const diff = agentUrgencyPriority(a) - agentUrgencyPriority(b);
+  if (diff !== 0) return diff;
+  if (a.lastActivityAt === b.lastActivityAt) return 0;
+  return a.lastActivityAt > b.lastActivityAt ? -1 : 1;
+}
+
+/** Local start-of-day cutoff timestamp (ms) for a period filter, or null for `"all"`. */
+export function periodCutoffMs(period: PeriodFilter, now: number): number | null {
+  if (period === "all") return null;
+  const daysAgo = period === "today" ? 0 : period === "week" ? 6 : 29;
+  const date = new Date(now);
+  date.setHours(0, 0, 0, 0);
+  date.setDate(date.getDate() - daysAgo);
+  return date.getTime();
+}
+
+export function matchesPeriodFilter(
+  lastActivityAt: string | null | undefined,
+  period: PeriodFilter,
+  now: number,
+): boolean {
+  const cutoff = periodCutoffMs(period, now);
+  if (cutoff === null) return true;
+  if (!lastActivityAt) return false;
+  const time = Date.parse(lastActivityAt);
+  return !Number.isNaN(time) && time >= cutoff;
+}
+
+export interface SortablePickerGroup {
+  readonly key: string;
+  readonly title: string | null;
+}
+
+/**
+ * Orders grouped conversation sections:
+ * - Pinned projects always come first (never `__other__`).
+ * - Under `recent` or `urgency`, sorts by `orderRank` when provided, else preserves incoming order.
+ * - Under `title`, sorts A–Z with `__other__` kept at the bottom.
+ */
+export function sortPickerGroups<G extends SortablePickerGroup>(
+  groups: readonly G[],
+  options: {
+    readonly sortBy: SortBy;
+    readonly pinnedKeys?: ReadonlySet<string>;
+    readonly orderRank?: ReadonlyMap<string, number>;
+  },
+): G[] {
+  const { sortBy, pinnedKeys, orderRank } = options;
+  const isPinned = (key: string) => key !== OTHER_PROJECT_KEY && Boolean(pinnedKeys?.has(key));
+  const indexed = groups.map((group, index) => ({ group, index }));
+  indexed.sort((a, b) => {
+    const pinnedA = isPinned(a.group.key);
+    const pinnedB = isPinned(b.group.key);
+    if (pinnedA !== pinnedB) return pinnedA ? -1 : 1;
+    if (sortBy === "recent" || sortBy === "urgency") {
+      if (orderRank) {
+        const rankA = orderRank.get(a.group.key) ?? Number.POSITIVE_INFINITY;
+        const rankB = orderRank.get(b.group.key) ?? Number.POSITIVE_INFINITY;
+        if (rankA !== rankB) return rankA - rankB;
+      }
+      return a.index - b.index;
+    }
+    if (a.group.key === OTHER_PROJECT_KEY && b.group.key !== OTHER_PROJECT_KEY) return 1;
+    if (b.group.key === OTHER_PROJECT_KEY && a.group.key !== OTHER_PROJECT_KEY) return -1;
+    return (a.group.title ?? a.group.key).localeCompare(b.group.title ?? b.group.key);
+  });
+  return indexed.map((entry) => entry.group);
+}
+
+/**
+ * Orders project filter pills to match the picker's active sort and pinned projects:
+ * pinned projects first, then by active rank (recency or urgency) or A–Z (under `title`).
+ */
+export function sortProjectOptions(
+  options: readonly ProjectOption[],
+  params: {
+    readonly sortBy: SortBy;
+    readonly pinnedKeys?: ReadonlySet<string>;
+    readonly recencyRank?: ReadonlyMap<string, number>;
+  },
+): ProjectOption[] {
+  const { sortBy, pinnedKeys, recencyRank } = params;
+  return [...options].sort((a, b) => {
+    const pinnedA = Boolean(pinnedKeys?.has(a.key));
+    const pinnedB = Boolean(pinnedKeys?.has(b.key));
+    if (pinnedA !== pinnedB) return pinnedA ? -1 : 1;
+    if ((sortBy === "recent" || sortBy === "urgency") && recencyRank) {
+      const rankA = recencyRank.get(a.key) ?? Number.POSITIVE_INFINITY;
+      const rankB = recencyRank.get(b.key) ?? Number.POSITIVE_INFINITY;
+      if (rankA !== rankB) return rankA - rankB;
+    }
+    return a.label.localeCompare(b.label);
+  });
 }
 
 const KNOWN_PROVIDER_NAMES: Readonly<Record<string, string>> = {
@@ -1006,12 +1239,15 @@ export interface PersistedLayoutRecord {
   readonly leftComposer: ComposerMode;
   readonly rightComposer: ComposerMode;
   readonly groupBy: GroupBy;
+  readonly groupSortBy?: SortBy;
   readonly sortBy: SortBy;
   readonly showSubagents: boolean;
   readonly showPreview: boolean;
   readonly showTimestamps: boolean;
   readonly recentPairs: readonly PersistedPairRecord[];
   readonly pinnedPairs: readonly PersistedPairRecord[];
+  readonly pinnedProjects?: readonly string[];
+  readonly collapsedGroups?: readonly string[];
 }
 
 export interface SplitStoreChanges {
@@ -1022,6 +1258,8 @@ export interface SplitStoreChanges {
   readonly prefs: boolean;
   readonly recentPairs: boolean;
   readonly pinnedPairs: boolean;
+  readonly pinnedProjects: boolean;
+  readonly collapsedGroups: boolean;
   readonly undo: boolean;
   readonly loaded: boolean;
 }
@@ -1062,6 +1300,7 @@ export function savedRecordToLayout(saved: PersistedLayoutRecord): HydratableLay
     },
     prefs: {
       groupBy: saved.groupBy,
+      groupSortBy: saved.groupSortBy ?? DEFAULT_PICKER_PREFS.groupSortBy,
       sortBy: saved.sortBy,
       showSubagents: saved.showSubagents,
       showPreview: saved.showPreview,
@@ -1069,6 +1308,12 @@ export function savedRecordToLayout(saved: PersistedLayoutRecord): HydratableLay
     },
     recentPairs: parseSavedPairs(saved.recentPairs),
     pinnedPairs: parseSavedPairs(saved.pinnedPairs),
+    pinnedProjects: parseSavedKeys(saved.pinnedProjects, normalizeProjectKey, MAX_PINNED_PROJECTS),
+    collapsedGroups: parseSavedKeys(
+      saved.collapsedGroups,
+      normalizeGroupCollapseKey,
+      MAX_COLLAPSED_GROUPS,
+    ),
   };
 }
 
@@ -1084,12 +1329,15 @@ export function layoutToSavedRecord(state: HydratableLayout): PersistedLayoutRec
     leftComposer: state.composer.left,
     rightComposer: state.composer.right,
     groupBy: state.prefs.groupBy,
+    groupSortBy: state.prefs.groupSortBy,
     sortBy: state.prefs.sortBy,
     showSubagents: state.prefs.showSubagents,
     showPreview: state.prefs.showPreview,
     showTimestamps: state.prefs.showTimestamps,
     recentPairs: serializePairs(state.recentPairs),
     pinnedPairs: serializePairs(state.pinnedPairs),
+    pinnedProjects: [...(state.pinnedProjects ?? [])],
+    collapsedGroups: [...(state.collapsedGroups ?? [])],
   };
 }
 
@@ -1107,7 +1355,9 @@ export function layoutMatchesSavedRecord(
     sameComposerModes(parsed.composer, state.composer) &&
     samePickerPrefs(parsed.prefs, state.prefs) &&
     sameRecentPairs(parsed.recentPairs, state.recentPairs) &&
-    sameRecentPairs(parsed.pinnedPairs, state.pinnedPairs)
+    sameRecentPairs(parsed.pinnedPairs, state.pinnedPairs) &&
+    sameStringList(parsed.pinnedProjects ?? [], state.pinnedProjects ?? []) &&
+    sameStringList(parsed.collapsedGroups ?? [], state.collapsedGroups ?? [])
   );
 }
 
@@ -1117,6 +1367,7 @@ export function layoutMatchesSavedRecord(
  */
 export function createSplitStoreCore(onChange?: (changes: SplitStoreChanges) => void) {
   const EMPTY_PAIRS: readonly RecentPair[] = [];
+  const EMPTY_KEYS: readonly string[] = [];
   let slots: Slots = { left: null, right: null };
   let ratios: SplitRatios = DEFAULT_RATIOS;
   let orientation: SplitOrientation = DEFAULT_ORIENTATION;
@@ -1124,6 +1375,8 @@ export function createSplitStoreCore(onChange?: (changes: SplitStoreChanges) => 
   let prefs: PickerPrefs = DEFAULT_PICKER_PREFS;
   let recentPairs: readonly RecentPair[] = EMPTY_PAIRS;
   let pinnedPairs: readonly RecentPair[] = EMPTY_PAIRS;
+  let pinnedProjects: readonly string[] = EMPTY_KEYS;
+  let collapsedGroups: readonly string[] = EMPTY_KEYS;
   let state: HydratableLayout = {
     left: null,
     right: null,
@@ -1133,6 +1386,8 @@ export function createSplitStoreCore(onChange?: (changes: SplitStoreChanges) => 
     prefs: DEFAULT_PICKER_PREFS,
     recentPairs: EMPTY_PAIRS,
     pinnedPairs: EMPTY_PAIRS,
+    pinnedProjects: EMPTY_KEYS,
+    collapsedGroups: EMPTY_KEYS,
   };
   let undoSnapshot: UndoSnapshot | null = null;
   let undoSeq = 0;
@@ -1148,6 +1403,8 @@ export function createSplitStoreCore(onChange?: (changes: SplitStoreChanges) => 
     prefs: false,
     recentPairs: false,
     pinnedPairs: false,
+    pinnedProjects: false,
+    collapsedGroups: false,
   };
 
   const emit = (changes: SplitStoreChanges) => {
@@ -1159,6 +1416,8 @@ export function createSplitStoreCore(onChange?: (changes: SplitStoreChanges) => 
       changes.prefs ||
       changes.recentPairs ||
       changes.pinnedPairs ||
+      changes.pinnedProjects ||
+      changes.collapsedGroups ||
       changes.undo ||
       changes.loaded
     ) {
@@ -1179,6 +1438,10 @@ export function createSplitStoreCore(onChange?: (changes: SplitStoreChanges) => 
     const prefsChanged = !samePickerPrefs(next.prefs, prefs);
     const recentChanged = !sameRecentPairs(next.recentPairs, recentPairs);
     const pinnedChanged = !sameRecentPairs(next.pinnedPairs, pinnedPairs);
+    const nextPinnedProjects = next.pinnedProjects ?? EMPTY_KEYS;
+    const nextCollapsedGroups = next.collapsedGroups ?? EMPTY_KEYS;
+    const pinnedProjectsChanged = !sameStringList(nextPinnedProjects, pinnedProjects);
+    const collapsedGroupsChanged = !sameStringList(nextCollapsedGroups, collapsedGroups);
     const undoChanged = "undo" in extra && extra.undo !== undoSnapshot;
     const loadedChanged = Boolean(extra.loaded);
 
@@ -1194,6 +1457,8 @@ export function createSplitStoreCore(onChange?: (changes: SplitStoreChanges) => 
     if (prefsChanged) prefs = next.prefs;
     if (recentChanged) recentPairs = next.recentPairs;
     if (pinnedChanged) pinnedPairs = next.pinnedPairs;
+    if (pinnedProjectsChanged) pinnedProjects = nextPinnedProjects;
+    if (collapsedGroupsChanged) collapsedGroups = nextCollapsedGroups;
     if (undoChanged) undoSnapshot = extra.undo ?? null;
 
     if (
@@ -1203,7 +1468,9 @@ export function createSplitStoreCore(onChange?: (changes: SplitStoreChanges) => 
       composerChanged ||
       prefsChanged ||
       recentChanged ||
-      pinnedChanged
+      pinnedChanged ||
+      pinnedProjectsChanged ||
+      collapsedGroupsChanged
     ) {
       state = {
         left: slots.left,
@@ -1214,6 +1481,8 @@ export function createSplitStoreCore(onChange?: (changes: SplitStoreChanges) => 
         prefs,
         recentPairs,
         pinnedPairs,
+        pinnedProjects,
+        collapsedGroups,
       };
     }
 
@@ -1225,6 +1494,8 @@ export function createSplitStoreCore(onChange?: (changes: SplitStoreChanges) => 
       prefs: prefsChanged,
       recentPairs: recentChanged,
       pinnedPairs: pinnedChanged,
+      pinnedProjects: pinnedProjectsChanged,
+      collapsedGroups: collapsedGroupsChanged,
       undo: undoChanged,
       loaded: loadedChanged,
     });
@@ -1254,6 +1525,8 @@ export function createSplitStoreCore(onChange?: (changes: SplitStoreChanges) => 
     getPickerPrefs: () => prefs,
     getRecentPairs: () => recentPairs,
     getPinnedPairs: () => pinnedPairs,
+    getPinnedProjects: () => pinnedProjects,
+    getCollapsedGroups: () => collapsedGroups,
     getUndoSnapshot: () => undoSnapshot,
     isHydrated: () => hydrated,
     getDirtyFlags: (): HydrationDirtyFlags => ({ ...dirty }),
@@ -1270,6 +1543,8 @@ export function createSplitStoreCore(onChange?: (changes: SplitStoreChanges) => 
         prefs: false,
         recentPairs: false,
         pinnedPairs: false,
+        pinnedProjects: false,
+        collapsedGroups: false,
       };
     },
 
@@ -1421,6 +1696,31 @@ export function createSplitStoreCore(onChange?: (changes: SplitStoreChanges) => 
       return nowPinned;
     },
 
+    togglePinProject(projectKey: string): boolean {
+      const nextPinned = togglePinnedProject(pinnedProjects, projectKey);
+      if (nextPinned === pinnedProjects) return false;
+      dirty.pinnedProjects = true;
+      const key = normalizeProjectKey(projectKey);
+      applyState({ ...state, pinnedProjects: nextPinned });
+      return Boolean(key && nextPinned.includes(key));
+    },
+
+    toggleCollapseGroup(groupKey: string): boolean {
+      const nextCollapsed = toggleCollapsedGroup(collapsedGroups, groupKey);
+      if (nextCollapsed === collapsedGroups) return false;
+      dirty.collapsedGroups = true;
+      const key = normalizeGroupCollapseKey(groupKey);
+      applyState({ ...state, collapsedGroups: nextCollapsed });
+      return Boolean(key && nextCollapsed.includes(key));
+    },
+
+    setGroupsCollapsed(groupKeys: readonly string[], collapse: boolean) {
+      const nextCollapsed = setCollapsedGroupsForKeys(collapsedGroups, groupKeys, collapse);
+      if (nextCollapsed === collapsedGroups) return;
+      dirty.collapsedGroups = true;
+      applyState({ ...state, collapsedGroups: nextCollapsed });
+    },
+
     setRatio(ratio: number, axis: SplitOrientation = orientation) {
       if (axis === "horizontal") dirty.horizontalRatio = true;
       else dirty.verticalRatio = true;
@@ -1466,6 +1766,8 @@ export function createSplitStoreCore(onChange?: (changes: SplitStoreChanges) => 
         prefs: false,
         recentPairs: false,
         pinnedPairs: false,
+        pinnedProjects: false,
+        collapsedGroups: false,
         undo: false,
         loaded: true,
       });
@@ -1482,6 +1784,8 @@ export function createSplitStoreCore(onChange?: (changes: SplitStoreChanges) => 
       prefs = DEFAULT_PICKER_PREFS;
       recentPairs = EMPTY_PAIRS;
       pinnedPairs = EMPTY_PAIRS;
+      pinnedProjects = EMPTY_KEYS;
+      collapsedGroups = EMPTY_KEYS;
       state = {
         left: null,
         right: null,
@@ -1491,6 +1795,8 @@ export function createSplitStoreCore(onChange?: (changes: SplitStoreChanges) => 
         prefs: DEFAULT_PICKER_PREFS,
         recentPairs: EMPTY_PAIRS,
         pinnedPairs: EMPTY_PAIRS,
+        pinnedProjects: EMPTY_KEYS,
+        collapsedGroups: EMPTY_KEYS,
       };
       undoSnapshot = null;
       undoSeq = 0;

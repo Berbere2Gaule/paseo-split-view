@@ -18,6 +18,7 @@ import {
   TextInput as NativeTextInput,
   View,
 } from "react-native";
+import { ACTION_HIT_SLOP } from "./divider";
 import { useSplitTranslation, type Translate } from "./i18n";
 import {
   canCreateConversation,
@@ -26,8 +27,8 @@ import {
 } from "./new-conversation-modal";
 import {
   countActiveFilters,
+  countSessionFilters,
   DEFAULT_FILTER_STATE,
-  hasCustomDisplay,
   PickerFiltersModal,
   type PickerFilterState,
   type ProviderFilterOption,
@@ -47,10 +48,20 @@ import {
 } from "./status";
 import {
   buildProjectLabels,
+  compareAgentUrgency,
   formatProviderName,
+  OTHER_PROJECT_KEY,
+  periodCutoffMs,
   resetPickerPrefs,
+  setGroupsCollapsed,
   setPickerPrefs,
+  sortPickerGroups,
+  sortProjectOptions,
+  toggleCollapseGroup,
+  togglePinProject,
+  useCollapsedGroups,
   usePickerPrefs,
+  usePinnedProjects,
   type ProjectGroupEntry,
 } from "./store";
 
@@ -62,6 +73,7 @@ const hasProviderIcon = typeof ProviderIcon === "function";
 const hasProjectIcon = typeof ProjectIcon === "function";
 
 const ORDER_RECENT = ["lastActivityAt", "desc"] as const;
+const ORDER_URGENCY = compareAgentUrgency;
 const EMPTY_WORKSPACE_QUERY = { where: () => false };
 const EMPTY_WORKSPACE_GROUP_QUERY = {
   where: () => false,
@@ -73,6 +85,7 @@ const EMPTY_AGENT_GROUP_QUERY = {
   groupBy: () => "__empty__",
 };
 const isVisibleAgent = (agent: PluginAgentSnapshot) => !agent.background;
+const isPinnedWorkspace = (ws: PluginWorkspaceSnapshot) => ws.pinnedAt !== null;
 const groupAgentByProvider = (agent: PluginAgentSnapshot) => agent.provider;
 const groupAgentByWorkspace = (agent: PluginAgentSnapshot) => agent.workspace.key;
 
@@ -86,8 +99,13 @@ type ListItem =
   | {
       readonly kind: "header";
       readonly key: string;
+      readonly groupKey: string;
+      readonly collapseKey: string;
       readonly title: string;
       readonly count: number;
+      readonly collapsed: boolean;
+      readonly pinnable: boolean;
+      readonly pinned: boolean;
       readonly projectRef?: ProjectRef | null;
       readonly hostId?: string | null;
     }
@@ -210,10 +228,20 @@ function useStyles(theme: Theme, compact: boolean) {
       sectionHeader: {
         flexDirection: "row" as const,
         alignItems: "center" as const,
-        gap: 6,
-        paddingHorizontal: 10,
+        gap: 4,
+        paddingHorizontal: 6,
         paddingTop: 10,
-        paddingBottom: 4,
+        paddingBottom: 2,
+      },
+      sectionHeaderMain: {
+        flex: 1,
+        minWidth: 0,
+        flexDirection: "row" as const,
+        alignItems: "center" as const,
+        gap: 6,
+        paddingHorizontal: 4,
+        paddingVertical: 4,
+        borderRadius: 6,
       },
       sectionTitle: {
         color: theme.colors.foregroundMuted,
@@ -226,6 +254,15 @@ function useStyles(theme: Theme, compact: boolean) {
         fontSize: Math.max(10, (theme.fontSize?.sm ?? 12) - 1),
         opacity: 0.7,
         flexShrink: 0,
+      },
+      sectionPinBtn: {
+        padding: 5,
+        borderRadius: 6,
+        alignItems: "center" as const,
+        justifyContent: "center" as const,
+      },
+      sectionPinMuted: {
+        opacity: 0.45,
       },
       row: {
         flexDirection: "row" as const,
@@ -436,6 +473,10 @@ export const ConversationPicker = memo(function ConversationPicker({
   const { locale, t } = useSplitTranslation();
   const { hosts, labels: hostLabels, styles: hostStyles, multiHost } = useHostInfo();
   const prefs = usePickerPrefs();
+  const pinnedProjects = usePinnedProjects();
+  const collapsedGroups = useCollapsedGroups();
+  const pinnedProjectSet = useMemo(() => new Set(pinnedProjects), [pinnedProjects]);
+  const collapsedGroupSet = useMemo(() => new Set(collapsedGroups), [collapsedGroups]);
   const [query, setQuery] = useState("");
   const [filters, setFilters] = useState<PickerFilterState>(DEFAULT_FILTER_STATE);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -452,22 +493,64 @@ export const ConversationPicker = memo(function ConversationPicker({
   const effectiveGroupBy = prefs.groupBy === "host" && !multiHost ? "none" : prefs.groupBy;
 
   const workspaceDensityQuery = useMemo(
-    () => ({ hosts: hostFilterList, where: isVisibleAgent, groupBy: groupAgentByWorkspace }),
+    () => ({
+      hosts: hostFilterList,
+      where: isVisibleAgent,
+      orderBy: ORDER_RECENT,
+      groupBy: groupAgentByWorkspace,
+    }),
     [hostFilterList],
   );
   const workspaceDensityGroups = useAgents(workspaceDensityQuery);
-  const sharedWorkspaceKeys = useMemo(() => {
+  const { sharedWorkspaceKeys, activeWorkspaceKeys } = useMemo(() => {
     const shared = new Set<string>();
+    const active = new Set<string>();
     for (const group of workspaceDensityGroups) {
+      if (group.items.length > 0) active.add(group.key);
       if (group.items.length > 1) shared.add(group.key);
     }
-    return shared;
+    return { sharedWorkspaceKeys: shared, activeWorkspaceKeys: active };
   }, [workspaceDensityGroups]);
 
   const needWorkspaceLabels = prefs.sortBy === "title";
   const needProjects =
     filtersOpen || effectiveGroupBy === "project" || filters.project !== null;
   const needProviders = filtersOpen || filters.provider !== null;
+  const needPinnedWorkspaces = filtersOpen || filters.pinnedOnly;
+  const projectPillSort = effectiveGroupBy === "project" ? prefs.groupSortBy : prefs.sortBy;
+  const needWorkspaceUrgency = filtersOpen && projectPillSort === "urgency";
+
+  const workspaceUrgencyQuery = useMemo(
+    () =>
+      needWorkspaceUrgency
+        ? {
+            hosts: hostFilterList,
+            where: isVisibleAgent,
+            orderBy: ORDER_URGENCY,
+            groupBy: groupAgentByWorkspace,
+          }
+        : EMPTY_AGENT_GROUP_QUERY,
+    [needWorkspaceUrgency, hostFilterList],
+  );
+  const workspaceUrgencyGroups = useAgents(workspaceUrgencyQuery);
+
+  const pinnedWorkspaceQuery = useMemo(
+    () =>
+      needPinnedWorkspaces
+        ? { hosts: hostFilterList, where: isPinnedWorkspace }
+        : EMPTY_WORKSPACE_QUERY,
+    [needPinnedWorkspaces, hostFilterList],
+  );
+  const pinnedWorkspaces = useWorkspaces(pinnedWorkspaceQuery);
+  const { pinnedWorkspaceKeys, hasPinnedConversation } = useMemo(() => {
+    const keys = new Set<string>();
+    let withAgent = false;
+    for (const ref of pinnedWorkspaces) {
+      keys.add(ref.key);
+      if (!withAgent && activeWorkspaceKeys.has(ref.key)) withAgent = true;
+    }
+    return { pinnedWorkspaceKeys: keys, hasPinnedConversation: withAgent };
+  }, [pinnedWorkspaces, activeWorkspaceKeys]);
 
   // Lazy workspace metadata queries: skipped on default mount so opening the picker stays instant.
   const groupWorkspaceByKey = useCallback(
@@ -490,7 +573,7 @@ export const ConversationPicker = memo(function ConversationPicker({
   const groupWorkspaceByProject = useCallback(
     (ws: PluginWorkspaceSnapshot) => {
       const project = ws.projectDisplayName?.trim() || null;
-      if (!project) return { key: "__other__", title: otherLabel };
+      if (!project) return { key: OTHER_PROJECT_KEY, title: otherLabel };
       const key = ws.project?.key ?? `${ws.hostId}:${ws.projectId || project}`;
       return { key, title: project };
     },
@@ -557,7 +640,7 @@ export const ConversationPicker = memo(function ConversationPicker({
       const firstRef = group.items[0];
       if (!firstRef) continue;
       const projectKey = group.key;
-      if (projectKey !== "__other__") {
+      if (projectKey !== OTHER_PROJECT_KEY) {
         entries.push({
           key: projectKey,
           name: group.title ?? otherLabel,
@@ -567,7 +650,7 @@ export const ConversationPicker = memo(function ConversationPicker({
       for (const ref of group.items) projects.set(ref.key, projectKey);
     }
     const built = buildProjectLabels(entries, hostLabels);
-    built.labels.set("__other__", otherLabel);
+    built.labels.set(OTHER_PROJECT_KEY, otherLabel);
     return {
       projectOptions: built.options,
       projectLabels: built.labels,
@@ -575,6 +658,30 @@ export const ConversationPicker = memo(function ConversationPicker({
       workspaceProjects: projects,
     };
   }, [workspaceGroups, projectGroups, hostLabels, otherLabel]);
+
+  const projectOrderRank = useMemo(() => {
+    const rank = new Map<string, number>();
+    if (!needProjects) return rank;
+    const source =
+      projectPillSort === "urgency" ? workspaceUrgencyGroups : workspaceDensityGroups;
+    let index = 0;
+    for (const group of source) {
+      const projectKey = workspaceProjects.get(group.key);
+      if (!projectKey || projectKey === OTHER_PROJECT_KEY || rank.has(projectKey)) continue;
+      rank.set(projectKey, index++);
+    }
+    return rank;
+  }, [needProjects, projectPillSort, workspaceUrgencyGroups, workspaceDensityGroups, workspaceProjects]);
+
+  const sortedProjectOptions = useMemo(
+    () =>
+      sortProjectOptions(projectOptions, {
+        sortBy: projectPillSort,
+        pinnedKeys: pinnedProjectSet,
+        recencyRank: projectOrderRank,
+      }),
+    [projectOptions, projectPillSort, pinnedProjectSet, projectOrderRank],
+  );
 
   const activeProject =
     filters.project && (!needProjects || projectLabels.has(filters.project))
@@ -605,12 +712,22 @@ export const ConversationPicker = memo(function ConversationPicker({
     [matchingWorkspaces],
   );
 
+  const periodCutoff = useMemo(
+    () => periodCutoffMs(filters.period, Date.now()),
+    [filters.period],
+  );
+
   const where = useCallback(
     (agent: PluginAgentSnapshot) => {
       if (agent.background) return false;
       if (!prefs.showSubagents && agent.parentAgentId) return false;
       if (activeProject && workspaceProjects.get(agent.workspace.key) !== activeProject) return false;
       if (activeProvider && agent.provider !== activeProvider) return false;
+      if (filters.pinnedOnly && !pinnedWorkspaceKeys.has(agent.workspace.key)) return false;
+      if (periodCutoff !== null) {
+        const time = Date.parse(agent.lastActivityAt);
+        if (Number.isNaN(time) || time < periodCutoff) return false;
+      }
       if (filters.status === "active") {
         const active =
           agent.status === "running" ||
@@ -634,6 +751,9 @@ export const ConversationPicker = memo(function ConversationPicker({
       activeProject,
       activeProvider,
       workspaceProjects,
+      filters.pinnedOnly,
+      pinnedWorkspaceKeys,
+      periodCutoff,
       filters.status,
       needle,
       matchingWorkspaceKeys,
@@ -643,6 +763,7 @@ export const ConversationPicker = memo(function ConversationPicker({
 
   const orderBy = useMemo(() => {
     if (prefs.sortBy === "recent") return ORDER_RECENT;
+    if (prefs.sortBy === "urgency") return ORDER_URGENCY;
     return (a: PluginAgentSnapshot, b: PluginAgentSnapshot) => {
       const labelA = workspaceLabels.get(a.workspace.key) ?? a.title ?? "";
       const labelB = workspaceLabels.get(b.workspace.key) ?? b.title ?? "";
@@ -659,7 +780,7 @@ export const ConversationPicker = memo(function ConversationPicker({
       });
     }
     return (agent: PluginAgentSnapshot) => {
-      const projectKey = workspaceProjects.get(agent.workspace.key) ?? "__other__";
+      const projectKey = workspaceProjects.get(agent.workspace.key) ?? OTHER_PROJECT_KEY;
       return { key: projectKey, title: projectLabels.get(projectKey) ?? otherLabel };
     };
   }, [effectiveGroupBy, hostLabels, workspaceProjects, projectLabels, otherLabel]);
@@ -670,29 +791,71 @@ export const ConversationPicker = memo(function ConversationPicker({
   );
   const result = useAgents(agentQuery);
 
-  const { items, firstRef } = useMemo(() => {
+  // Only run a separate ordering query when group sort differs from conversation sort (and isn't A–Z).
+  const needSeparateGroupOrder =
+    effectiveGroupBy !== "none" &&
+    prefs.groupSortBy !== "title" &&
+    prefs.groupSortBy !== prefs.sortBy &&
+    groupBy !== undefined;
+  const groupOrderQuery = useMemo(
+    () =>
+      needSeparateGroupOrder
+        ? {
+            hosts: hostFilterList,
+            where,
+            orderBy: prefs.groupSortBy === "urgency" ? ORDER_URGENCY : ORDER_RECENT,
+            groupBy,
+          }
+        : EMPTY_AGENT_GROUP_QUERY,
+    [needSeparateGroupOrder, hostFilterList, where, prefs.groupSortBy, groupBy],
+  );
+  const groupOrderResult = useAgents(groupOrderQuery);
+  const groupOrderRank = useMemo(() => {
+    if (!needSeparateGroupOrder) return undefined;
+    const rank = new Map<string, number>();
+    for (let i = 0; i < groupOrderResult.length; i++) {
+      rank.set(groupOrderResult[i].key, i);
+    }
+    return rank;
+  }, [needSeparateGroupOrder, groupOrderResult]);
+
+  const { items, firstRef, visibleCollapseKeys, allGroupsCollapsed } = useMemo(() => {
     const out: ListItem[] = [];
     let first: AgentRef | null = null;
+    const collapseKeys: string[] = [];
+    const forceExpanded = needle.length > 0;
     if (isGroupList(result)) {
-      const sortedGroups = [...result].sort((a, b) => {
-        if (a.key === "__other__" && b.key !== "__other__") return 1;
-        if (b.key === "__other__" && a.key !== "__other__") return -1;
-        return (a.title ?? a.key).localeCompare(b.title ?? b.key);
+      const sortedGroups = sortPickerGroups(result, {
+        sortBy: prefs.groupSortBy,
+        pinnedKeys: effectiveGroupBy === "project" ? pinnedProjectSet : undefined,
+        orderRank: groupOrderRank,
       });
       for (const group of sortedGroups) {
+        const collapseKey = `${effectiveGroupBy}:${group.key}`;
+        collapseKeys.push(collapseKey);
+        const collapsed = !forceExpanded && collapsedGroupSet.has(collapseKey);
+        const pinnable = effectiveGroupBy === "project" && group.key !== OTHER_PROJECT_KEY;
+        const pinned = pinnable && pinnedProjectSet.has(group.key);
         out.push({
           kind: "header",
           key: `hdr:${group.key}`,
+          groupKey: group.key,
+          collapseKey,
           title: group.title ?? group.key,
           count: group.items.length,
+          collapsed,
+          pinnable,
+          pinned,
           projectRef:
             effectiveGroupBy === "project" ? (projectRefsByKey.get(group.key) ?? null) : null,
           hostId: effectiveGroupBy === "host" ? group.key : null,
         });
-        for (const ref of group.items) {
-          const isFirst = first === null;
-          if (isFirst) first = ref;
-          out.push({ kind: "agent", key: ref.key, agentRef: ref, isFirst });
+        if (!collapsed) {
+          for (const ref of group.items) {
+            const isFirst = first === null;
+            if (isFirst) first = ref;
+            out.push({ kind: "agent", key: ref.key, agentRef: ref, isFirst });
+          }
         }
       }
     } else {
@@ -702,8 +865,28 @@ export const ConversationPicker = memo(function ConversationPicker({
         out.push({ kind: "agent", key: ref.key, agentRef: ref, isFirst });
       }
     }
-    return { items: out, firstRef: first };
-  }, [result, effectiveGroupBy, projectRefsByKey]);
+    const allCollapsed =
+      collapseKeys.length > 0 && collapseKeys.every((key) => collapsedGroupSet.has(key));
+    return {
+      items: out,
+      firstRef: first,
+      visibleCollapseKeys: collapseKeys,
+      allGroupsCollapsed: allCollapsed,
+    };
+  }, [
+    result,
+    prefs.groupSortBy,
+    groupOrderRank,
+    effectiveGroupBy,
+    pinnedProjectSet,
+    collapsedGroupSet,
+    needle,
+    projectRefsByKey,
+  ]);
+
+  const toggleAllGroups = useCallback(() => {
+    setGroupsCollapsed(visibleCollapseKeys, !allGroupsCollapsed);
+  }, [visibleCollapseKeys, allGroupsCollapsed]);
 
   const firstWorkspaceId = useAgent(firstRef ?? "", (agent) => agent.workspaceId);
   const submit = useCallback(() => {
@@ -724,23 +907,42 @@ export const ConversationPicker = memo(function ConversationPicker({
     resetPickerPrefs();
   }, []);
 
-  const activeFilterCount = countActiveFilters(
-    { ...filters, hostId: activeHostFilter, project: activeProject, provider: activeProvider },
-    prefs,
-    multiHost,
+  const resolvedFilters = useMemo<PickerFilterState>(
+    () => ({
+      ...filters,
+      hostId: activeHostFilter,
+      project: activeProject,
+      provider: activeProvider,
+    }),
+    [filters, activeHostFilter, activeProject, activeProvider],
   );
-  const sessionFilterCount =
-    (multiHost && activeHostFilter ? 1 : 0) +
-    (activeProject ? 1 : 0) +
-    (activeProvider ? 1 : 0) +
-    (filters.status !== "all" ? 1 : 0);
-  const filterButtonHighlighted = activeFilterCount > 0;
+  const activeFilterCount = countActiveFilters(resolvedFilters, prefs, multiHost);
+  const sessionFilterCount = countSessionFilters(resolvedFilters, multiHost);
+  const hasCustomSort =
+    prefs.sortBy !== "recent" || (effectiveGroupBy !== "none" && prefs.groupSortBy !== "recent");
+  const filterButtonHighlighted = activeFilterCount > 0 || hasCustomSort;
+
+  const activeProviderOption = useMemo(
+    () => (activeProvider ? providerOptions.find((p) => p.id === activeProvider) ?? null : null),
+    [activeProvider, providerOptions],
+  );
+
+  const sortLabelOf = useCallback(
+    (sort: typeof prefs.sortBy) =>
+      sort === "urgency"
+        ? t("filter.sortUrgency")
+        : sort === "title"
+          ? t("filter.sortTitle")
+          : t("filter.sortRecent"),
+    [t],
+  );
 
   const activeChips = useMemo(() => {
     const chips: Array<{
       key: string;
       label: string;
       icon?: SidebarHostStyle | null;
+      provider?: { readonly id: string; readonly hostId?: string } | null;
       truncate?: boolean;
       onClear(): void;
     }> = [];
@@ -765,6 +967,7 @@ export const ConversationPicker = memo(function ConversationPicker({
       chips.push({
         key: "provider",
         label: formatProviderName(activeProvider),
+        provider: { id: activeProvider, hostId: activeProviderOption?.hostId },
         onClear: () => setFilters((prev) => ({ ...prev, provider: null })),
       });
     }
@@ -774,6 +977,43 @@ export const ConversationPicker = memo(function ConversationPicker({
         label:
           filters.status === "active" ? t("filter.statusActive") : t("filter.statusAttention"),
         onClear: () => setFilters((prev) => ({ ...prev, status: "all" })),
+      });
+    }
+    if (filters.pinnedOnly) {
+      chips.push({
+        key: "pinnedOnly",
+        label: t("filter.pinnedOnly"),
+        icon: { icon: "Pin", color: theme.colors.accent },
+        onClear: () => setFilters((prev) => ({ ...prev, pinnedOnly: false })),
+      });
+    }
+    if (filters.period !== "all") {
+      const periodLabel =
+        filters.period === "today"
+          ? t("filter.periodToday")
+          : filters.period === "week"
+            ? t("filter.periodWeek")
+            : t("filter.periodMonth");
+      chips.push({
+        key: "period",
+        label: periodLabel,
+        onClear: () => setFilters((prev) => ({ ...prev, period: "all" })),
+      });
+    }
+    if (effectiveGroupBy !== "none" && prefs.groupSortBy !== "recent") {
+      const chipKey =
+        effectiveGroupBy === "host" ? "filter.hostSortChip" : "filter.projectSortChip";
+      chips.push({
+        key: "groupSort",
+        label: t(chipKey, { label: sortLabelOf(prefs.groupSortBy) }),
+        onClear: () => setPickerPrefs({ groupSortBy: "recent" }),
+      });
+    }
+    if (prefs.sortBy !== "recent") {
+      chips.push({
+        key: "sort",
+        label: t("filter.sortChip", { label: sortLabelOf(prefs.sortBy) }),
+        onClear: () => setPickerPrefs({ sortBy: "recent" }),
       });
     }
     if (!prefs.showSubagents) {
@@ -789,11 +1029,19 @@ export const ConversationPicker = memo(function ConversationPicker({
     activeHostFilter,
     activeProject,
     activeProvider,
+    activeProviderOption,
     projectLabels,
     filters.status,
+    filters.pinnedOnly,
+    filters.period,
+    effectiveGroupBy,
+    prefs.groupSortBy,
+    prefs.sortBy,
     prefs.showSubagents,
     hostLabels,
     hostStyles,
+    theme.colors.accent,
+    sortLabelOf,
     t,
   ]);
 
@@ -805,17 +1053,58 @@ export const ConversationPicker = memo(function ConversationPicker({
     ({ item }: { item: ListItem }) => {
       if (item.kind === "header") {
         const headerHostStyle = item.hostId ? (hostStyles.get(item.hostId) ?? null) : null;
+        const collapseLabel = item.collapsed
+          ? t("picker.expandGroupLabel", { group: item.title })
+          : t("picker.collapseGroupLabel", { group: item.title });
+        const pinLabel = item.pinned
+          ? t("picker.unpinProjectLabel", { project: item.title })
+          : t("picker.pinProjectLabel", { project: item.title });
         return (
           <View style={styles.sectionHeader}>
-            {hasProjectIcon && item.projectRef ? (
-              <ProjectIcon project={item.projectRef} size={15} displayName={item.title} />
-            ) : headerHostStyle ? (
-              <Icon name={headerHostStyle.icon} size={14} color={headerHostStyle.color} />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded: !item.collapsed }}
+              accessibilityLabel={collapseLabel}
+              disabled={needle.length > 0}
+              style={styles.sectionHeaderMain}
+              onPress={() => toggleCollapseGroup(item.collapseKey)}
+            >
+              <Icon
+                name={item.collapsed ? "ChevronRight" : "ChevronDown"}
+                size={13}
+                color={theme.colors.foregroundMuted}
+              />
+              {hasProjectIcon && item.projectRef ? (
+                <ProjectIcon project={item.projectRef} size={15} displayName={item.title} />
+              ) : headerHostStyle ? (
+                <Icon name={headerHostStyle.icon} size={14} color={headerHostStyle.color} />
+              ) : null}
+              <Text style={styles.sectionTitle} numberOfLines={1}>
+                {item.title}
+              </Text>
+              <Text style={styles.sectionCount}>{item.count}</Text>
+            </Pressable>
+            {item.pinnable ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ selected: item.pinned }}
+                accessibilityLabel={pinLabel}
+                {...({ title: pinLabel } as object)}
+                hitSlop={ACTION_HIT_SLOP}
+                style={
+                  item.pinned
+                    ? styles.sectionPinBtn
+                    : [styles.sectionPinBtn, styles.sectionPinMuted]
+                }
+                onPress={() => togglePinProject(item.groupKey)}
+              >
+                <Icon
+                  name="Pin"
+                  size={12}
+                  color={item.pinned ? theme.colors.accent : theme.colors.foregroundMuted}
+                />
+              </Pressable>
             ) : null}
-            <Text style={styles.sectionTitle} numberOfLines={1}>
-              {item.title}
-            </Text>
-            <Text style={styles.sectionCount}>{item.count}</Text>
           </View>
         );
       }
@@ -894,6 +1183,27 @@ export const ConversationPicker = memo(function ConversationPicker({
             </Pressable>
           ) : null}
         </View>
+        {effectiveGroupBy !== "none" && visibleCollapseKeys.length > 1 && needle.length === 0 ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={
+              allGroupsCollapsed ? t("picker.expandAllGroups") : t("picker.collapseAllGroups")
+            }
+            {...({
+              title: allGroupsCollapsed
+                ? t("picker.expandAllGroups")
+                : t("picker.collapseAllGroups"),
+            } as object)}
+            style={styles.filterBtn}
+            onPress={toggleAllGroups}
+          >
+            <Icon
+              name={allGroupsCollapsed ? "ChevronsUpDown" : "ChevronsDownUp"}
+              size={15}
+              color={theme.colors.foregroundMuted}
+            />
+          </Pressable>
+        ) : null}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={t("filter.buttonLabel")}
@@ -953,7 +1263,14 @@ export const ConversationPicker = memo(function ConversationPicker({
               style={styles.activeChip}
               onPress={chip.onClear}
             >
-              {chip.icon ? (
+              {chip.provider && hasProviderIcon ? (
+                <ProviderIcon
+                  provider={chip.provider.id}
+                  hostId={chip.provider.hostId}
+                  size={12}
+                  color={theme.colors.foregroundMuted}
+                />
+              ) : chip.icon ? (
                 <Icon name={chip.icon.icon} size={12} color={chip.icon.color} />
               ) : null}
               <Text
@@ -999,14 +1316,11 @@ export const ConversationPicker = memo(function ConversationPicker({
         hosts={hosts}
         hostStyles={hostStyles}
         multiHost={multiHost}
-        projects={projectOptions}
+        projects={sortedProjectOptions}
+        pinnedProjects={pinnedProjectSet}
+        hasPinnedWorkspaces={hasPinnedConversation}
         providers={providerOptions}
-        filters={{
-          ...filters,
-          hostId: activeHostFilter,
-          project: activeProject,
-          provider: activeProvider,
-        }}
+        filters={resolvedFilters}
         prefs={prefs}
         onChangeFilters={setFilters}
         onChangePrefs={setPickerPrefs}

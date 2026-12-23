@@ -4,12 +4,14 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+  agentUrgencyPriority,
   applyForwardPrefix,
   assignAgent,
   buildProjectLabels,
   clampRatio,
   clampRatioForSize,
   commitCompareSession,
+  compareAgentUrgency,
   COMPOSER_MODE_VALUES,
   composerPropFor,
   computeConversationLabels,
@@ -26,7 +28,10 @@ import {
   formatProviderName,
   isNewNativeSession,
   isPairPinned,
+  matchesPeriodFilter,
+  MAX_COLLAPSED_GROUPS,
   MAX_PINNED_PAIRS,
+  MAX_PINNED_PROJECTS,
   MAX_RATIO,
   MAX_RECENT_PAIRS,
   mergeHydratedLayout,
@@ -37,10 +42,13 @@ import {
   NATIVE_SESSION_CLOCK_SKEW_MS,
   NATIVE_SESSION_WINDOW_MS,
   nextComposerMode,
+  normalizeGroupCollapseKey,
+  normalizeProjectKey,
   normalizeSavedGroupBy,
   normalizeTarget,
   ORIENTATION_VALUES,
   other,
+  OTHER_PROJECT_KEY,
   pendingNativeAfterAssign,
   pendingNativeAfterSwap,
   pickSecondOpinionChoice,
@@ -54,17 +62,23 @@ import {
   sameRatios,
   sameRecentPairs,
   sameSplitUi,
+  sameStringList,
+  setCollapsedGroupsForKeys,
   shouldCaptureUndo,
   sideFacing,
   sidePlacement,
   sameTarget,
+  sortPickerGroups,
+  sortProjectOptions,
   splitUiAfterSwap,
   splitUiForCompare,
   splitUiForFocus,
   startCompareSession,
   targetHostId,
   targetKey,
+  toggleCollapsedGroup,
   togglePinnedPair,
+  togglePinnedProject,
   withAgent,
 } from "../shared/logic.ts";
 
@@ -967,4 +981,233 @@ test("bridge channels publish split state and read sidebar host badges cleanly",
   // Cleanup global channel back to empty for test hygiene.
   channel.snapshot = new Map();
   unsubHosts();
+});
+
+test("sortPickerGroups follows active sortBy and keeps pinned projects on top", () => {
+  const groups = [
+    { key: "pc:split", title: "Split View" },
+    { key: OTHER_PROJECT_KEY, title: "Other" },
+    { key: "pc:alpha", title: "Alpha" },
+    { key: "pc:zeta", title: "Zeta" },
+  ];
+
+  // Recent mode preserves incoming recency order (including active __other__).
+  assert.deepEqual(
+    sortPickerGroups(groups, { sortBy: "recent" }).map((g) => g.key),
+    ["pc:split", OTHER_PROJECT_KEY, "pc:alpha", "pc:zeta"],
+  );
+
+  // Recent mode puts pinned projects first, preserving recency order within pinned & unpinned.
+  assert.deepEqual(
+    sortPickerGroups(groups, {
+      sortBy: "recent",
+      pinnedKeys: new Set(["pc:zeta", "pc:alpha", OTHER_PROJECT_KEY]),
+    }).map((g) => g.key),
+    ["pc:alpha", "pc:zeta", "pc:split", OTHER_PROJECT_KEY],
+  );
+
+  // Title mode sorts A–Z, keeps pinned first (A–Z), and keeps __other__ at the bottom.
+  assert.deepEqual(
+    sortPickerGroups(groups, {
+      sortBy: "title",
+      pinnedKeys: new Set(["pc:zeta"]),
+    }).map((g) => g.key),
+    ["pc:zeta", "pc:alpha", "pc:split", OTHER_PROJECT_KEY],
+  );
+});
+
+test("sortProjectOptions orders filter pills by pinned, recency rank, then label", () => {
+  const options = [
+    { key: "pc:alpha", label: "Alpha" },
+    { key: "pc:mid", label: "Mid" },
+    { key: "pc:split", label: "Split View" },
+    { key: "pc:idle", label: "Idle" },
+  ];
+  const recencyRank = new Map([
+    ["pc:split", 0],
+    ["pc:mid", 1],
+  ]);
+
+  assert.deepEqual(
+    sortProjectOptions(options, { sortBy: "recent", recencyRank }).map((o) => o.key),
+    ["pc:split", "pc:mid", "pc:alpha", "pc:idle"],
+  );
+
+  assert.deepEqual(
+    sortProjectOptions(options, {
+      sortBy: "recent",
+      pinnedKeys: new Set(["pc:idle"]),
+      recencyRank,
+    }).map((o) => o.key),
+    ["pc:idle", "pc:split", "pc:mid", "pc:alpha"],
+  );
+
+  assert.deepEqual(
+    sortProjectOptions(options, {
+      sortBy: "title",
+      pinnedKeys: new Set(["pc:split"]),
+      recencyRank,
+    }).map((o) => o.key),
+    ["pc:split", "pc:alpha", "pc:idle", "pc:mid"],
+  );
+});
+
+test("pinned projects and collapsed groups helpers validate, toggle, cap, and batch cleanly", () => {
+  assert.equal(normalizeProjectKey(" pc:p1 "), "pc:p1");
+  assert.equal(normalizeProjectKey(OTHER_PROJECT_KEY), null);
+  assert.equal(normalizeProjectKey("   "), null);
+  assert.equal(normalizeGroupCollapseKey(`project:${OTHER_PROJECT_KEY}`), `project:${OTHER_PROJECT_KEY}`);
+
+  let pinned = [];
+  pinned = togglePinnedProject(pinned, "pc:s");
+  assert.deepEqual(pinned, ["pc:s"]);
+  // Rejects __other__ without mutating reference.
+  assert.equal(togglePinnedProject(pinned, OTHER_PROJECT_KEY), pinned);
+  pinned = togglePinnedProject(pinned, "pc:a");
+  assert.deepEqual(pinned, ["pc:a", "pc:s"]);
+  pinned = togglePinnedProject(pinned, "pc:s");
+  assert.deepEqual(pinned, ["pc:a"]);
+
+  let collapsed = [];
+  collapsed = toggleCollapsedGroup(collapsed, "host:pc");
+  assert.deepEqual(collapsed, ["host:pc"]);
+  // Collapsing project groups preserves host group collapse state.
+  collapsed = setCollapsedGroupsForKeys(collapsed, ["project:pc:a", "project:pc:b"], true);
+  assert.deepEqual(collapsed, ["project:pc:a", "project:pc:b", "host:pc"]);
+  // No-op collapse returns the same reference.
+  assert.equal(setCollapsedGroupsForKeys(collapsed, ["project:pc:a"], true), collapsed);
+  // Expanding only project groups keeps host:pc collapsed.
+  collapsed = setCollapsedGroupsForKeys(collapsed, ["project:pc:a", "project:pc:b"], false);
+  assert.deepEqual(collapsed, ["host:pc"]);
+  assert.equal(setCollapsedGroupsForKeys(collapsed, ["project:pc:a"], false), collapsed);
+  assert.equal(sameStringList(collapsed, ["host:pc"]), true);
+
+  // Caps are enforced.
+  let manyPinned = [];
+  for (let i = 0; i < MAX_PINNED_PROJECTS + 5; i++) {
+    manyPinned = togglePinnedProject(manyPinned, `pc:p${i}`);
+  }
+  assert.equal(manyPinned.length, MAX_PINNED_PROJECTS);
+
+  const manyVisible = Array.from({ length: MAX_COLLAPSED_GROUPS + 10 }, (_, i) => `project:p${i}`);
+  assert.equal(setCollapsedGroupsForKeys([], manyVisible, true).length, MAX_COLLAPSED_GROUPS);
+});
+
+test("createSplitStoreCore persists pinnedProjects and collapsedGroups with hydration merge", () => {
+  const events = [];
+  const store = createSplitStoreCore((changes) => events.push(changes));
+
+  // Pre-hydration pin survives hydration while untouched saved collapsedGroups are restored.
+  assert.equal(store.togglePinProject("pc:split"), true);
+  store.hydrate({
+    left: null,
+    leftHost: null,
+    right: null,
+    rightHost: null,
+    ratio: 0.5,
+    verticalRatio: 0.5,
+    orientation: "horizontal",
+    leftComposer: "full",
+    rightComposer: "full",
+    groupBy: "project",
+    sortBy: "recent",
+    showSubagents: true,
+    showPreview: true,
+    showTimestamps: true,
+    recentPairs: [],
+    pinnedPairs: [],
+    pinnedProjects: ["pc:other"],
+    collapsedGroups: ["project:pc:old"],
+  });
+  assert.deepEqual(store.getPinnedProjects(), ["pc:split"]);
+  assert.deepEqual(store.getCollapsedGroups(), ["project:pc:old"]);
+
+  assert.equal(store.toggleCollapseGroup("project:pc:old"), false);
+  assert.deepEqual(store.getCollapsedGroups(), []);
+  store.setGroupsCollapsed(["project:pc:a", "project:pc:b"], true);
+  assert.deepEqual(store.getCollapsedGroups(), ["project:pc:a", "project:pc:b"]);
+
+  const payload = store.toSettingsPayload();
+  assert.deepEqual(payload.pinnedProjects, ["pc:split"]);
+  assert.deepEqual(payload.collapsedGroups, ["project:pc:a", "project:pc:b"]);
+  assert.equal(payload.groupSortBy, "recent");
+  assert.equal(store.matchesSaved(payload), true);
+  assert.ok(events.some((e) => e.pinnedProjects));
+  assert.ok(events.some((e) => e.collapsedGroups));
+
+  store.setPickerPrefs({ groupSortBy: "urgency", sortBy: "title" });
+  assert.equal(store.getPickerPrefs().groupSortBy, "urgency");
+  assert.equal(store.getPickerPrefs().sortBy, "title");
+  assert.equal(store.toSettingsPayload().groupSortBy, "urgency");
+});
+
+test("compareAgentUrgency ranks permission > error > attention > running > idle, then recency", () => {
+  const mk = (id, status, requiresAttention, attentionReason, lastActivityAt) => ({
+    id,
+    status,
+    requiresAttention,
+    attentionReason,
+    lastActivityAt,
+  });
+  const agents = [
+    mk("idle-new", "idle", false, null, "2026-12-23T22:00:00Z"),
+    mk("running", "running", false, null, "2026-12-23T21:00:00Z"),
+    mk("finished", "idle", true, "finished", "2026-12-23T20:00:00Z"),
+    mk("err-old", "error", false, null, "2026-12-23T19:00:00Z"),
+    mk("err-new", "idle", true, "error", "2026-12-23T21:30:00Z"),
+    mk("perm", "idle", true, "permission", "2026-12-23T18:00:00Z"),
+  ];
+  assert.equal(agentUrgencyPriority(agents[5]), 0);
+  assert.equal(agentUrgencyPriority(agents[4]), 1);
+  assert.equal(agentUrgencyPriority(agents[2]), 2);
+  assert.equal(agentUrgencyPriority(agents[1]), 3);
+  assert.equal(agentUrgencyPriority(agents[0]), 4);
+
+  const ordered = [...agents].sort(compareAgentUrgency).map((a) => a.id);
+  assert.deepEqual(ordered, ["perm", "err-new", "err-old", "finished", "running", "idle-new"]);
+});
+
+test("matchesPeriodFilter checks local calendar cutoffs accurately", () => {
+  const now = new Date(2026, 11, 23, 15, 30, 0).getTime();
+  const todayMorning = new Date(2026, 11, 23, 0, 5, 0).toISOString();
+  const yesterday = new Date(2026, 11, 22, 23, 55, 0).toISOString();
+  const sixDaysAgo = new Date(2026, 11, 17, 1, 0, 0).toISOString();
+  const tenDaysAgo = new Date(2026, 11, 13, 12, 0, 0).toISOString();
+  const fortyDaysAgo = new Date(2026, 10, 10, 12, 0, 0).toISOString();
+
+  assert.equal(matchesPeriodFilter(fortyDaysAgo, "all", now), true);
+  assert.equal(matchesPeriodFilter(todayMorning, "today", now), true);
+  assert.equal(matchesPeriodFilter(yesterday, "today", now), false);
+  assert.equal(matchesPeriodFilter(sixDaysAgo, "week", now), true);
+  assert.equal(matchesPeriodFilter(tenDaysAgo, "week", now), false);
+  assert.equal(matchesPeriodFilter(tenDaysAgo, "month", now), true);
+  assert.equal(matchesPeriodFilter(fortyDaysAgo, "month", now), false);
+  assert.equal(matchesPeriodFilter("not-a-date", "today", now), false);
+  assert.equal(matchesPeriodFilter(null, "today", now), false);
+});
+
+test("sortPickerGroups respects separate orderRank for urgency/recent independent of conversation sort", () => {
+  const groups = [
+    { key: "pc:alpha", title: "Alpha" },
+    { key: "pc:beta", title: "Beta" },
+    { key: "pc:sodia", title: "Sodia" },
+  ];
+  const urgencyRank = new Map([
+    ["pc:sodia", 0],
+    ["pc:alpha", 1],
+    ["pc:beta", 2],
+  ]);
+  assert.deepEqual(
+    sortPickerGroups(groups, { sortBy: "urgency", orderRank: urgencyRank }).map((g) => g.key),
+    ["pc:sodia", "pc:alpha", "pc:beta"],
+  );
+  // Pinned projects still stay above urgent unpinned ones.
+  assert.deepEqual(
+    sortPickerGroups(groups, {
+      sortBy: "urgency",
+      pinnedKeys: new Set(["pc:beta"]),
+      orderRank: urgencyRank,
+    }).map((g) => g.key),
+    ["pc:beta", "pc:sodia", "pc:alpha"],
+  );
 });

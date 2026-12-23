@@ -5,6 +5,7 @@ import { Pressable, Text, View } from "react-native";
 import {
   DEFAULT_PICKER_PREFS,
   type GroupBy,
+  type PeriodFilter,
   type PickerPrefs,
   type ProjectOption,
   type SortBy,
@@ -16,12 +17,15 @@ import { samePickerPrefs } from "./store";
 type Theme = PluginHostProps["theme"];
 
 export type StatusFilter = "all" | "active" | "attention";
+export type { PeriodFilter };
 
 export interface PickerFilterState {
   hostId: string | null;
   project: string | null;
   provider: string | null;
   status: StatusFilter;
+  period: PeriodFilter;
+  pinnedOnly: boolean;
 }
 
 export interface ProviderFilterOption {
@@ -35,6 +39,8 @@ export const DEFAULT_FILTER_STATE: PickerFilterState = {
   project: null,
   provider: null,
   status: "all",
+  period: "all",
+  pinnedOnly: false,
 };
 
 export function countSessionFilters(
@@ -46,6 +52,8 @@ export function countSessionFilters(
   if (filters.project) count++;
   if (filters.provider) count++;
   if (filters.status !== "all") count++;
+  if (filters.period !== "all") count++;
+  if (filters.pinnedOnly) count++;
   return count;
 }
 
@@ -66,7 +74,12 @@ export function normalizeGroupBy(groupBy: GroupBy, multiHost: boolean): GroupBy 
 
 export function hasCustomDisplay(prefs: PickerPrefs, multiHost: boolean): boolean {
   const effectiveGroupBy = normalizeGroupBy(prefs.groupBy, multiHost);
-  return !samePickerPrefs({ ...prefs, groupBy: effectiveGroupBy }, DEFAULT_PICKER_PREFS);
+  const effectiveGroupSortBy =
+    effectiveGroupBy === "none" ? DEFAULT_PICKER_PREFS.groupSortBy : prefs.groupSortBy;
+  return !samePickerPrefs(
+    { ...prefs, groupBy: effectiveGroupBy, groupSortBy: effectiveGroupSortBy },
+    DEFAULT_PICKER_PREFS,
+  );
 }
 
 const hasModal = typeof Modal === "function";
@@ -191,6 +204,8 @@ export const PickerFiltersModal = memo(function PickerFiltersModal({
   hostStyles,
   multiHost,
   projects,
+  pinnedProjects,
+  hasPinnedWorkspaces = false,
   providers,
   filters,
   prefs,
@@ -207,6 +222,8 @@ export const PickerFiltersModal = memo(function PickerFiltersModal({
   hostStyles?: ReadonlyMap<string, SidebarHostStyle>;
   multiHost: boolean;
   projects: readonly ProjectOption[];
+  pinnedProjects?: ReadonlySet<string>;
+  hasPinnedWorkspaces?: boolean;
   providers: readonly ProviderFilterOption[];
   filters: PickerFilterState;
   prefs: PickerPrefs;
@@ -274,6 +291,13 @@ export const PickerFiltersModal = memo(function PickerFiltersModal({
     { value: "attention", label: t("filter.statusAttention") },
   ];
 
+  const periodOptions: readonly { value: PeriodFilter; label: string }[] = [
+    { value: "all", label: t("filter.periodAll") },
+    { value: "today", label: t("filter.periodToday") },
+    { value: "week", label: t("filter.periodWeek") },
+    { value: "month", label: t("filter.periodMonth") },
+  ];
+
   const groupOptions: readonly { value: GroupBy; label: string }[] = multiHost
     ? [
         { value: "none", label: t("filter.groupNone") },
@@ -287,10 +311,15 @@ export const PickerFiltersModal = memo(function PickerFiltersModal({
 
   const sortOptions: readonly { value: SortBy; label: string }[] = [
     { value: "recent", label: t("filter.sortRecent") },
+    { value: "urgency", label: t("filter.sortUrgency") },
     { value: "title", label: t("filter.sortTitle") },
   ];
 
   const effectiveGroupBy = normalizeGroupBy(prefs.groupBy, multiHost);
+  const groupSortTitle =
+    effectiveGroupBy === "host" ? t("filter.sortHosts") : t("filter.sortProjects");
+  const conversationSortTitle =
+    effectiveGroupBy === "none" ? t("filter.sortBy") : t("filter.sortConversations");
 
   return (
     <Modal
@@ -366,11 +395,21 @@ export const PickerFiltersModal = memo(function PickerFiltersModal({
               />
               {projects.map((project) => {
                 const active = filters.project === project.key;
+                const pinned = Boolean(pinnedProjects?.has(project.key));
                 return (
                   <Pill
                     key={project.key}
                     label={project.label}
                     active={active}
+                    icon={
+                      pinned ? (
+                        <Icon
+                          name="Pin"
+                          size={11}
+                          color={active ? theme.colors.foreground : theme.colors.accent}
+                        />
+                      ) : undefined
+                    }
                     theme={theme}
                     onPress={() =>
                       onChangeFilters({
@@ -434,8 +473,40 @@ export const PickerFiltersModal = memo(function PickerFiltersModal({
                 key={opt.value}
                 label={opt.label}
                 active={filters.status === opt.value}
+                accessibilityLabel={`${t("filter.status")}: ${opt.label}`}
                 theme={theme}
                 onPress={() => onChangeFilters({ ...filters, status: opt.value })}
+              />
+            ))}
+            {hasPinnedWorkspaces || filters.pinnedOnly ? (
+              <Pill
+                label={t("filter.pinnedOnly")}
+                active={filters.pinnedOnly}
+                icon={
+                  <Icon
+                    name="Pin"
+                    size={12}
+                    color={filters.pinnedOnly ? theme.colors.foreground : theme.colors.accent}
+                  />
+                }
+                theme={theme}
+                onPress={() => onChangeFilters({ ...filters, pinnedOnly: !filters.pinnedOnly })}
+              />
+            ) : null}
+          </View>
+        </View>
+
+        <View style={styles.group}>
+          <Text style={styles.fieldLabel}>{t("filter.period")}</Text>
+          <View style={styles.pills}>
+            {periodOptions.map((opt) => (
+              <Pill
+                key={opt.value}
+                label={opt.label}
+                active={filters.period === opt.value}
+                accessibilityLabel={`${t("filter.period")}: ${opt.label}`}
+                theme={theme}
+                onPress={() => onChangeFilters({ ...filters, period: opt.value })}
               />
             ))}
           </View>
@@ -471,14 +542,33 @@ export const PickerFiltersModal = memo(function PickerFiltersModal({
           </View>
         </View>
 
+        {effectiveGroupBy !== "none" ? (
+          <View style={styles.group}>
+            <Text style={styles.fieldLabel}>{groupSortTitle}</Text>
+            <View style={styles.pills}>
+              {sortOptions.map((opt) => (
+                <Pill
+                  key={opt.value}
+                  label={opt.label}
+                  active={prefs.groupSortBy === opt.value}
+                  accessibilityLabel={`${groupSortTitle}: ${opt.label}`}
+                  theme={theme}
+                  onPress={() => onChangePrefs({ groupSortBy: opt.value })}
+                />
+              ))}
+            </View>
+          </View>
+        ) : null}
+
         <View style={styles.group}>
-          <Text style={styles.fieldLabel}>{t("filter.sortBy")}</Text>
+          <Text style={styles.fieldLabel}>{conversationSortTitle}</Text>
           <View style={styles.pills}>
             {sortOptions.map((opt) => (
               <Pill
                 key={opt.value}
                 label={opt.label}
                 active={prefs.sortBy === opt.value}
+                accessibilityLabel={`${conversationSortTitle}: ${opt.label}`}
                 theme={theme}
                 onPress={() => onChangePrefs({ sortBy: opt.value })}
               />
