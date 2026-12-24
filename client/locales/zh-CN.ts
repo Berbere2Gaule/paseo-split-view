@@ -119,7 +119,7 @@ export const zhCN = {
     sortHosts: "设备排序",
     sortConversations: "对话排序",
     sortRecent: "最近活动",
-    sortUrgency: "按优先级",
+    sortUrgency: "紧急度",
     sortTitle: "标题（A–Z）",
     sortChip: "排序：{{label}}",
     projectSortChip: "项目：{{label}}",

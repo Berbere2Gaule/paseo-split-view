@@ -205,7 +205,7 @@ export const es = {
   panel: {
     switchConversation: "Cambiar conversación",
     switchShort: "Cambiar",
-    openInWorkspaceShort: "Abrir en espacio",
+    openInWorkspaceShort: "Abrir en su espacio",
     openError: "No se pudo abrir esta conversación: {{error}}",
   },
   create: {
