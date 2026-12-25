@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { veil } from "../shared/veil.ts";
 import {
   agentUrgencyPriority,
   applyForwardPrefix,
@@ -10,14 +11,19 @@ import {
   buildProjectLabels,
   clampRatio,
   clampRatioForSize,
+  clearModalFilters,
   commitCompareSession,
   compareAgentUrgency,
+  compareTitleLabels,
   COMPOSER_MODE_VALUES,
   composerPropFor,
   computeConversationLabels,
+  conversationSortLabel,
+  countModalFilters,
   createSplitStoreCore,
   DEFAULT_COMPOSER_MODES,
   DEFAULT_ORIENTATION,
+  DEFAULT_PICKER_FILTERS,
   DEFAULT_PICKER_PREFS,
   DEFAULT_RATIO,
   DEFAULT_RATIOS,
@@ -26,10 +32,13 @@ import {
   extractLastAssistantMessage,
   fold,
   formatProviderName,
+  formatSlotSubtitle,
   isNewNativeSession,
   isPairPinned,
   matchesPeriodFilter,
   MAX_COLLAPSED_GROUPS,
+  MAX_COLLAPSED_PROJECT_PILLS,
+  MAX_INLINE_PAIRS,
   MAX_PINNED_PAIRS,
   MAX_PINNED_PROJECTS,
   MAX_RATIO,
@@ -58,11 +67,14 @@ import {
   recordRecentPair,
   resolveSelectableProviders,
   sameComposerModes,
+  samePickerFilters,
   samePickerPrefs,
   sameRatios,
   sameRecentPairs,
   sameSplitUi,
   sameStringList,
+  selectInlinePairs,
+  selectVisibleProjectPills,
   setCollapsedGroupsForKeys,
   shouldCaptureUndo,
   sideFacing,
@@ -77,6 +89,7 @@ import {
   targetHostId,
   targetKey,
   toggleCollapsedGroup,
+  toggleListValue,
   togglePinnedPair,
   togglePinnedProject,
   withAgent,
@@ -1210,4 +1223,140 @@ test("sortPickerGroups respects separate orderRank for urgency/recent independen
     }).map((g) => g.key),
     ["pc:beta", "pc:sodia", "pc:alpha"],
   );
+});
+
+test("selectInlinePairs caps inline pairs while prioritizing pinned pairs and reporting overflow", () => {
+  const mk = (a, b) => ({ left: { agentId: a, hostId: "h1" }, right: { agentId: b, hostId: "h1" } });
+  const pinned = [mk("a1", "a2"), mk("b1", "b2")];
+  const recent = [mk("a2", "a1"), mk("c1", "c2"), mk("d1", "d2")];
+
+  const capped = selectInlinePairs(pinned, recent, "h1", MAX_INLINE_PAIRS);
+  assert.equal(capped.pinned.length, 2);
+  assert.equal(capped.recent.length, 1);
+  assert.equal(capped.recent[0].left.agentId, "c1");
+  assert.equal(capped.totalCount, 4);
+  assert.equal(capped.overflowCount, 1);
+
+  const allPinnedCap = selectInlinePairs([mk("p1", "p2"), mk("p3", "p4"), mk("p5", "p6"), mk("p7", "p8")], recent, "h1", 3);
+  assert.equal(allPinnedCap.pinned.length, 3);
+  assert.equal(allPinnedCap.recent.length, 0);
+  assert.equal(allPinnedCap.totalCount, 7);
+  assert.equal(allPinnedCap.overflowCount, 4);
+});
+
+test("selectVisibleProjectPills caps collapsed pills while keeping the selected project visible", () => {
+  const projects = Array.from({ length: 9 }, (_, i) => ({ key: `p${i}`, label: `Project ${i}` }));
+  const collapsed = selectVisibleProjectPills(projects, null, false, MAX_COLLAPSED_PROJECT_PILLS);
+  assert.equal(collapsed.visible.length, MAX_COLLAPSED_PROJECT_PILLS);
+  assert.equal(collapsed.hiddenCount, 3);
+
+  const withHiddenActive = selectVisibleProjectPills(projects, "p8", false, MAX_COLLAPSED_PROJECT_PILLS);
+  assert.equal(withHiddenActive.visible.length, MAX_COLLAPSED_PROJECT_PILLS);
+  assert.equal(withHiddenActive.visible.some((p) => p.key === "p8"), true);
+  assert.equal(withHiddenActive.hiddenCount, 3);
+
+  const expanded = selectVisibleProjectPills(projects, "p8", true, MAX_COLLAPSED_PROJECT_PILLS);
+  assert.equal(expanded.visible.length, 9);
+  assert.equal(expanded.hiddenCount, 0);
+});
+
+test("formatSlotSubtitle leads with urgent statuses and samePickerFilters compares cleanly", () => {
+  assert.equal(
+    formatSlotSubtitle({
+      place: "paseo-split-view",
+      host: "ASUS-TUF",
+      status: "Waiting for your reply",
+      statusFirst: true,
+      agentTitle: "Audit UX",
+    }),
+    "Waiting for your reply · paseo-split-view · ASUS-TUF · Audit UX",
+  );
+  assert.equal(
+    formatSlotSubtitle({
+      place: "paseo-split-view",
+      host: "ASUS-TUF",
+      status: "Done",
+      statusFirst: false,
+      agentTitle: "Audit UX",
+    }),
+    "paseo-split-view · ASUS-TUF · Done · Audit UX",
+  );
+  assert.equal(samePickerFilters(DEFAULT_PICKER_FILTERS, { ...DEFAULT_PICKER_FILTERS }), true);
+  assert.equal(
+    samePickerFilters(DEFAULT_PICKER_FILTERS, { ...DEFAULT_PICKER_FILTERS, pinnedOnly: true }),
+    false,
+  );
+});
+
+test("countModalFilters and clearModalFilters exclude the inline device tab", () => {
+  const hostOnly = { ...DEFAULT_PICKER_FILTERS, hostId: "srv_a" };
+  assert.equal(countModalFilters(hostOnly), 0);
+
+  const combined = {
+    hostId: "srv_a",
+    project: "pc:split",
+    providers: ["claude", "codex"],
+    status: "attention",
+    period: "week",
+    pinnedOnly: true,
+  };
+  assert.equal(countModalFilters(combined), 6);
+  assert.deepEqual(clearModalFilters(combined), hostOnly);
+});
+
+test("toggleListValue adds and removes providers in a stable order", () => {
+  const both = toggleListValue(toggleListValue([], "codex"), "claude");
+  assert.deepEqual(both, ["claude", "codex"]);
+  assert.equal(
+    samePickerFilters(
+      { ...DEFAULT_PICKER_FILTERS, providers: both },
+      { ...DEFAULT_PICKER_FILTERS, providers: toggleListValue(["claude"], "codex") },
+    ),
+    true,
+  );
+  assert.deepEqual(toggleListValue(both, "claude"), ["codex"]);
+  assert.deepEqual(toggleListValue(["codex"], "codex"), []);
+});
+
+test("conversationSortLabel and compareTitleLabels sort by displayed title naturally", () => {
+  const workspaceLabels = new Map([
+    ["ws:solo", "Beta Workspace"],
+    ["ws:shared", "Alpha Workspace"],
+  ]);
+  const sharedWorkspaceKeys = new Set(["ws:shared"]);
+
+  assert.equal(
+    conversationSortLabel(
+      { title: "Agent note", parentAgentId: null, workspaceKey: "ws:solo" },
+      workspaceLabels,
+      sharedWorkspaceKeys,
+    ),
+    "Beta Workspace",
+  );
+  assert.equal(
+    conversationSortLabel(
+      { title: "Fix issue 2", parentAgentId: null, workspaceKey: "ws:shared" },
+      workspaceLabels,
+      sharedWorkspaceKeys,
+    ),
+    "Fix issue 2",
+  );
+  assert.equal(
+    conversationSortLabel(
+      { title: "Subagent research", parentAgentId: "parent-1", workspaceKey: "ws:solo" },
+      workspaceLabels,
+      sharedWorkspaceKeys,
+    ),
+    "Subagent research",
+  );
+
+  const ordered = ["Éclair", "alpha 10", "alpha 2", "beta"].sort(compareTitleLabels);
+  assert.deepEqual(ordered, ["alpha 2", "alpha 10", "beta", "Éclair"]);
+});
+
+test("a veil keeps the theme's own color, whatever way it is written", () => {
+  assert.equal(veil("#1a1a1e", 0.06, "x"), "rgba(26, 26, 30, 0.06)");
+  assert.equal(veil("#FFF", 0.1, "x"), "rgba(255, 255, 255, 0.1)");
+  assert.equal(veil("rgb(250, 250, 250)", 0.1, "x"), "rgba(250, 250, 250, 0.1)");
+  assert.equal(veil("hsl(0 0% 0%)", 0.1, "fallback"), "fallback");
 });

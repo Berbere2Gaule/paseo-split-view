@@ -3,14 +3,14 @@ import type { PluginClientContext, PluginSidebarItemProps } from "@getpaseo/plug
 import { useAgent, useWorkspaces } from "@getpaseo/plugin/client";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import { Platform, View } from "react-native";
+import { Platform } from "react-native";
 import { createSplitStatePublisher, publishBridge, type SplitStatePublisher } from "./client/bridge";
 import { registerHeaderButtons } from "./client/header-buttons";
 import { messages, useSplitTranslation } from "./client/i18n";
 import { PLACEMENT_UI } from "./client/placement";
 import { ConversationPanel, openBeside, SIDE_PANEL_ID, sidePanelIdentity, sidePanelParams } from "./client/side-panel";
 import { SCOPE, SCREEN_ID, SplitScreen } from "./client/split-screen";
-import { useAgentRefPair } from "./client/status";
+import { mostUrgentAlert, toneColor, toneOf, useAgentRefPair } from "./client/status";
 import {
   focusSide,
   isCompactViewport,
@@ -20,10 +20,10 @@ import {
   PLACEMENTS,
   placementOrientation,
   placementSide,
+  registerSidebarSplitActive,
   resetStore,
   setCurrentHostId,
   setOrientation,
-  setSidebarSplitActive,
   startCompare,
   targetHostId,
   useSplitOrientation,
@@ -31,9 +31,11 @@ import {
   type AgentTarget,
   type Placement,
 } from "./client/store";
+import { StatusDot } from "./client/ui";
 
 const isWebRuntime = Platform.OS === "web";
-const selectRequiresAttention = (agent: PluginAgentSnapshot) => agent.requiresAttention;
+const selectAlertTone = (agent: PluginAgentSnapshot) =>
+  agent.requiresAttention ? toneOf(agent) : "idle";
 const selectWorkspaceKey = (agent: PluginAgentSnapshot) => agent.workspace.key;
 
 export default function contribute(client: PluginClientContext) {
@@ -242,7 +244,7 @@ export default function contribute(client: PluginClientContext) {
     }),
   );
 
-  const headerButtons = registerHeaderButtons(client, { compare, send, pickFor });
+  const headerButtons = registerHeaderButtons(client, { compare, pickFor });
   cleanups.push(headerButtons.dispose);
   cleanups.push(publishBridge({ compare, send }));
 
@@ -262,8 +264,9 @@ export default function contribute(client: PluginClientContext) {
       right ? targetHostId(right, host.id) : null,
       right?.agentId ?? null,
     );
-    const leftNeedsYou = useAgent(leftRef ?? "", selectRequiresAttention) ?? false;
-    const rightNeedsYou = useAgent(rightRef ?? "", selectRequiresAttention) ?? false;
+    const leftTone = useAgent(leftRef ?? "", selectAlertTone) ?? "idle";
+    const rightTone = useAgent(rightRef ?? "", selectAlertTone) ?? "idle";
+    const alert = mostUrgentAlert([leftTone, rightTone]);
     const leftWorkspaceKey = useAgent(leftRef ?? "", selectWorkspaceKey) ?? null;
     const rightWorkspaceKey = useAgent(rightRef ?? "", selectWorkspaceKey) ?? null;
     const active = currentScreen?.screenId === SCREEN_ID;
@@ -274,8 +277,8 @@ export default function contribute(client: PluginClientContext) {
     }, [host.id]);
 
     useEffect(() => {
-      setSidebarSplitActive(active);
-      return () => setSidebarSplitActive(false);
+      if (!active) return;
+      return registerSidebarSplitActive();
     }, [active]);
 
     useEffect(() => {
@@ -314,10 +317,11 @@ export default function contribute(client: PluginClientContext) {
           active={active}
           onPress={open}
           trailing={
-            !active && (leftNeedsYou || rightNeedsYou) ? (
-              <View
+            !active && alert ? (
+              <StatusDot
                 accessibilityLabel={t("sidebar.attentionLabel")}
-                style={{ width: 8, height: 8, borderRadius: 4, marginRight: 8, backgroundColor: theme.colors.statusWarning }}
+                color={toneColor(theme, alert)}
+                style={{ marginRight: 8 }}
               />
             ) : null
           }

@@ -6,36 +6,29 @@ import {
   Icon,
   ProjectIcon,
   ProviderIcon,
-  TextInput as HostTextInput,
 } from "@getpaseo/plugin/client/ui";
-import { memo, useCallback, useMemo, useState } from "react";
+import { memo, useCallback, useMemo, useState, type ReactElement } from "react";
 import {
   FlatList as NativeFlatList,
   Platform,
   Pressable,
   ScrollView,
   Text,
-  TextInput as NativeTextInput,
   View,
 } from "react-native";
-import { ACTION_HIT_SLOP } from "./divider";
 import { useSplitTranslation, type Translate } from "./i18n";
 import {
   canCreateConversation,
   NewConversationModal,
   type DefaultWorkspaceHint,
 } from "./new-conversation-modal";
-import {
-  countActiveFilters,
-  countSessionFilters,
-  DEFAULT_FILTER_STATE,
-  PickerFiltersModal,
-  type PickerFilterState,
-  type ProviderFilterOption,
-} from "./picker-filters";
+import { normalizeGroupBy, PickerDisplayModal, sortLabel } from "./picker-display";
+import { PickerFiltersModal, type ProviderFilterOption } from "./picker-filters";
 import {
   fold,
   formatConversationLabels,
+  isHostOffline,
+  mostUrgentAlert,
   relativeTime,
   selectAgentDisplay,
   selectWorkspaceDisplay,
@@ -44,8 +37,18 @@ import {
   toneOf,
   useHostInfo,
   workspaceLabelOf,
+  type AlertTone,
   type SidebarHostStyle,
+  type Tone,
 } from "./status";
+import {
+  clearModalFilters,
+  compareTitleLabels,
+  conversationSortLabel,
+  countModalFilters,
+  toggleListValue,
+  type PickerFilterState,
+} from "../shared/settings";
 import {
   buildProjectLabels,
   compareAgentUrgency,
@@ -54,21 +57,36 @@ import {
   periodCutoffMs,
   resetPickerPrefs,
   setGroupsCollapsed,
+  setPickerFilters,
   setPickerPrefs,
   sortPickerGroups,
   sortProjectOptions,
   toggleCollapseGroup,
   togglePinProject,
   useCollapsedGroups,
+  usePickerFilters,
   usePickerPrefs,
   usePinnedProjects,
   type ProjectGroupEntry,
 } from "./store";
+import {
+  CONTROL_SIZE,
+  HINT_ICON,
+  IconButton,
+  LINE_ICON,
+  LineIcon,
+  pressable,
+  RADIUS,
+  SearchField,
+  StatusDot,
+  textSize,
+  titleSize,
+  TOUCH,
+} from "./ui";
 
 type Theme = PluginHostProps["theme"];
 
 const List = typeof HostFlatList === "function" ? HostFlatList : NativeFlatList;
-const Input = HostTextInput ?? NativeTextInput;
 const hasProviderIcon = typeof ProviderIcon === "function";
 const hasProjectIcon = typeof ProjectIcon === "function";
 
@@ -104,6 +122,7 @@ type ListItem =
       readonly title: string;
       readonly count: number;
       readonly collapsed: boolean;
+      readonly alertTone: AlertTone | null;
       readonly pinnable: boolean;
       readonly pinned: boolean;
       readonly projectRef?: ProjectRef | null;
@@ -125,55 +144,74 @@ function useStyles(theme: Theme, compact: boolean) {
   return useMemo(
     () => ({
       root: { flex: 1, minWidth: 0, minHeight: 0 },
+      hostTabsWrap: {
+        flexGrow: 0,
+        marginTop: compact ? 8 : 10,
+      },
+      hostTabsRow: {
+        flexDirection: "row" as const,
+        alignItems: "center" as const,
+        gap: 6,
+        paddingHorizontal: compact ? 8 : 12,
+        paddingVertical: 2,
+      },
+      hostTab: {
+        flexDirection: "row" as const,
+        alignItems: "center" as const,
+        gap: 6,
+        minHeight: TOUCH ? 32 : 28,
+        paddingHorizontal: 11,
+        borderRadius: RADIUS.pill,
+        borderWidth: 1,
+        borderColor: theme.colors.border,
+        backgroundColor: theme.colors.surface0,
+        maxWidth: 180,
+      },
+      hostTabActive: { borderColor: theme.colors.accent },
+      hostTabText: {
+        color: theme.colors.foregroundMuted,
+        fontSize: textSize(theme),
+        flexShrink: 1,
+      },
+      hostTabTextActive: {
+        color: theme.colors.foreground,
+        fontWeight: "600" as const,
+      },
+      // In a narrow pane the buttons move below the search field instead of squeezing it.
       toolbar: {
         flexDirection: "row" as const,
+        flexWrap: "wrap" as const,
         alignItems: "center" as const,
         gap: 6,
         marginHorizontal: compact ? 8 : 12,
         marginTop: compact ? 8 : 12,
         marginBottom: 4,
       },
-      searchRow: {
-        flex: 1,
-        minWidth: 0,
+      toolbarAfterHostTabs: {
+        marginTop: 6,
+      },
+      toolbarButtons: {
         flexDirection: "row" as const,
-        alignItems: "center" as const,
-        gap: 8,
-        paddingHorizontal: 10,
-        borderRadius: 8,
-        borderWidth: 1,
-        borderColor: theme.colors.border,
-        backgroundColor: theme.colors.surface1,
+        gap: 4,
       },
-      search: {
-        flex: 1,
-        minWidth: 0,
-        paddingVertical: 8,
-        color: theme.colors.foreground,
-        fontSize: theme.fontSize?.base ?? 14,
-      },
-      filterBtn: {
-        width: 36,
-        height: 36,
+      search: { flexGrow: 1, flexShrink: 1, flexBasis: 150, minWidth: 0 },
+      filterBadge: { position: "absolute" as const, top: 3, right: 3 },
+      filterCountBadge: {
+        position: "absolute" as const,
+        top: -4,
+        right: -4,
+        minWidth: 16,
+        height: 16,
+        paddingHorizontal: 4,
         borderRadius: 8,
-        borderWidth: 1,
-        borderColor: theme.colors.border,
-        backgroundColor: theme.colors.surface1,
+        backgroundColor: theme.colors.accent,
         alignItems: "center" as const,
         justifyContent: "center" as const,
       },
-      filterBtnActive: {
-        borderColor: theme.colors.accent,
-        backgroundColor: theme.colors.surface2,
-      },
-      filterBadge: {
-        position: "absolute" as const,
-        top: 5,
-        right: 5,
-        width: 7,
-        height: 7,
-        borderRadius: 3.5,
-        backgroundColor: theme.colors.accent,
+      filterCountText: {
+        color: theme.colors.accentForeground ?? theme.colors.foreground,
+        fontSize: 10,
+        fontWeight: "600" as const,
       },
       chipsWrap: {
         flexGrow: 0,
@@ -190,38 +228,36 @@ function useStyles(theme: Theme, compact: boolean) {
       activeChip: {
         flexDirection: "row" as const,
         alignItems: "center" as const,
-        gap: 5,
-        paddingHorizontal: 9,
-        paddingVertical: 4,
-        borderRadius: 999,
+        gap: 6,
+        minHeight: TOUCH ? 32 : 28,
+        paddingHorizontal: 11,
+        borderRadius: RADIUS.pill,
         borderWidth: 1,
         borderColor: theme.colors.accent,
-        backgroundColor: theme.colors.surface2,
         maxWidth: 260,
       },
       activeChipText: {
         color: theme.colors.foreground,
-        fontSize: theme.fontSize?.sm ?? 12,
+        fontSize: textSize(theme),
       },
       activeChipTextTruncate: {
         color: theme.colors.foreground,
-        fontSize: theme.fontSize?.sm ?? 12,
+        fontSize: textSize(theme),
         flexShrink: 1,
       },
       resetChip: {
         flexDirection: "row" as const,
         alignItems: "center" as const,
-        gap: 4,
-        paddingHorizontal: 9,
-        paddingVertical: 4,
-        borderRadius: 999,
+        minHeight: TOUCH ? 32 : 28,
+        paddingHorizontal: 11,
+        borderRadius: RADIUS.pill,
         borderWidth: 1,
         borderColor: theme.colors.border,
         backgroundColor: theme.colors.surface0,
       },
       resetChipText: {
         color: theme.colors.foregroundMuted,
-        fontSize: theme.fontSize?.sm ?? 12,
+        fontSize: textSize(theme),
       },
       list: { flex: 1, minWidth: 0, minHeight: 0 },
       content: { padding: compact ? 8 : 12, gap: 2 },
@@ -239,46 +275,37 @@ function useStyles(theme: Theme, compact: boolean) {
         flexDirection: "row" as const,
         alignItems: "center" as const,
         gap: 6,
+        minHeight: CONTROL_SIZE,
         paddingHorizontal: 4,
-        paddingVertical: 4,
-        borderRadius: 6,
+        borderRadius: RADIUS.box,
       },
       sectionTitle: {
         color: theme.colors.foregroundMuted,
-        fontSize: theme.fontSize?.sm ?? 12,
+        fontSize: textSize(theme),
         flex: 1,
         minWidth: 0,
       },
       sectionCount: {
         color: theme.colors.foregroundMuted,
-        fontSize: Math.max(10, (theme.fontSize?.sm ?? 12) - 1),
+        fontSize: textSize(theme),
         opacity: 0.7,
         flexShrink: 0,
       },
-      sectionPinBtn: {
-        padding: 5,
-        borderRadius: 6,
-        alignItems: "center" as const,
-        justifyContent: "center" as const,
-      },
-      sectionPinMuted: {
-        opacity: 0.45,
-      },
+      sectionPinMuted: { opacity: 0.45 },
       row: {
         flexDirection: "row" as const,
         alignItems: "center" as const,
         gap: 10,
         paddingHorizontal: 12,
         paddingVertical: compact ? 12 : 9,
-        borderRadius: 8,
+        borderRadius: RADIUS.box,
       },
-      rowFirst: { backgroundColor: theme.colors.surface1 },
       rowBody: { flex: 1, minWidth: 0, gap: 2 },
       titleLine: { flexDirection: "row" as const, alignItems: "center" as const, gap: 6 },
       title: {
         flexShrink: 1,
         color: theme.colors.foreground,
-        fontSize: theme.fontSize?.base ?? 14,
+        fontSize: titleSize(theme),
       },
       detailLine: {
         flexDirection: "row" as const,
@@ -288,26 +315,26 @@ function useStyles(theme: Theme, compact: boolean) {
       detail: {
         flexShrink: 1,
         color: theme.colors.foregroundMuted,
-        fontSize: theme.fontSize?.sm ?? 12,
+        fontSize: textSize(theme),
       },
       preview: {
         color: theme.colors.foregroundMuted,
-        fontSize: Math.max(11, (theme.fontSize?.sm ?? 12) - 1),
+        fontSize: textSize(theme),
         opacity: 0.78,
       },
-      dot: { width: 8, height: 8, borderRadius: 4 },
       mark: {
         paddingHorizontal: 6,
         paddingVertical: 1,
-        borderRadius: 4,
+        borderRadius: RADIUS.pill,
         backgroundColor: theme.colors.surface2,
         color: theme.colors.foregroundMuted,
-        fontSize: theme.fontSize?.sm ?? 11,
+        fontSize: textSize(theme),
         overflow: "hidden" as const,
+        flexShrink: 0,
       },
       hint: {
         color: theme.colors.foregroundMuted,
-        fontSize: theme.fontSize?.sm ?? 12,
+        fontSize: textSize(theme),
         padding: 12,
       },
     }),
@@ -390,19 +417,21 @@ const ConversationRow = memo(function ConversationRow({
       accessibilityLabel={[labels.primary, ...details, showPreview ? labels.agentTitle : null]
         .filter(Boolean)
         .join(", ")}
-      style={first ? [styles.row, styles.rowFirst] : styles.row}
+      style={pressable(theme, styles.row, first)}
       onPress={press}
     >
-      <View style={[styles.dot, { backgroundColor: toneColor(theme, toneOf(agent)) }]} />
+      <StatusDot color={toneColor(theme, toneOf(agent))} />
       <View style={styles.rowBody}>
         <View style={styles.titleLine}>
           {hasProviderIcon ? (
-            <ProviderIcon
-              provider={agent.provider}
-              hostId={agent.hostId}
-              size={13}
-              color={theme.colors.foregroundMuted}
-            />
+            <LineIcon>
+              <ProviderIcon
+                provider={agent.provider}
+                hostId={agent.hostId}
+                size={LINE_ICON}
+                color={theme.colors.foregroundMuted}
+              />
+            </LineIcon>
           ) : null}
           <Text
             style={styles.title}
@@ -411,12 +440,18 @@ const ConversationRow = memo(function ConversationRow({
           >
             {labels.primary}
           </Text>
-          {mark ? <Text style={styles.mark}>{mark}</Text> : null}
+          {mark ? (
+            <Text style={styles.mark} numberOfLines={1}>
+              {mark}
+            </Text>
+          ) : null}
         </View>
         {details.length > 0 ? (
           labels.host && hostStyle ? (
             <View style={styles.detailLine}>
-              <Icon name={hostStyle.icon} size={11} color={hostStyle.color} />
+              <LineIcon>
+                <Icon name={hostStyle.icon} size={HINT_ICON} color={hostStyle.color} />
+              </LineIcon>
               <Text style={styles.detail} numberOfLines={1}>
                 {details.join(" · ")}
               </Text>
@@ -448,6 +483,7 @@ export const ConversationPicker = memo(function ConversationPicker({
   defaultWorkspace,
   fromOtherPane,
   currentHostId,
+  listHeader,
   onOpenPairs,
   hasPinnedPairs = false,
   onOpenNative,
@@ -461,7 +497,9 @@ export const ConversationPicker = memo(function ConversationPicker({
   fromOtherPane?: boolean;
   /** Host ID of this plugin installation. */
   currentHostId?: string;
-  /** Opens the saved/pinned pairs modal when pairs are not already shown inline. */
+  /** Optional scrollable header rendered above the conversation list when search & filters are idle. */
+  listHeader?: ReactElement | null;
+  /** Opens the saved/pinned pairs modal. */
   onOpenPairs?(): void;
   /** Highlights the Pairs toolbar button when at least one pair is pinned. */
   hasPinnedPairs?: boolean;
@@ -473,13 +511,14 @@ export const ConversationPicker = memo(function ConversationPicker({
   const { locale, t } = useSplitTranslation();
   const { hosts, labels: hostLabels, styles: hostStyles, multiHost } = useHostInfo();
   const prefs = usePickerPrefs();
+  const filters = usePickerFilters();
   const pinnedProjects = usePinnedProjects();
   const collapsedGroups = useCollapsedGroups();
   const pinnedProjectSet = useMemo(() => new Set(pinnedProjects), [pinnedProjects]);
   const collapsedGroupSet = useMemo(() => new Set(collapsedGroups), [collapsedGroups]);
   const [query, setQuery] = useState("");
-  const [filters, setFilters] = useState<PickerFilterState>(DEFAULT_FILTER_STATE);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [displayOpen, setDisplayOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const needle = fold(query.trim());
 
@@ -490,7 +529,7 @@ export const ConversationPicker = memo(function ConversationPicker({
     [activeHostFilter],
   );
 
-  const effectiveGroupBy = prefs.groupBy === "host" && !multiHost ? "none" : prefs.groupBy;
+  const effectiveGroupBy = normalizeGroupBy(prefs.groupBy, multiHost, activeHostFilter !== null);
 
   const workspaceDensityQuery = useMemo(
     () => ({
@@ -515,9 +554,9 @@ export const ConversationPicker = memo(function ConversationPicker({
   const needWorkspaceLabels = prefs.sortBy === "title";
   const needProjects =
     filtersOpen || effectiveGroupBy === "project" || filters.project !== null;
-  const needProviders = filtersOpen || filters.provider !== null;
+  const needProviders = filtersOpen || filters.providers.length > 0;
   const needPinnedWorkspaces = filtersOpen || filters.pinnedOnly;
-  const projectPillSort = effectiveGroupBy === "project" ? prefs.groupSortBy : prefs.sortBy;
+  const projectPillSort = prefs.sortBy;
   const needWorkspaceUrgency = filtersOpen && projectPillSort === "urgency";
 
   const workspaceUrgencyQuery = useMemo(
@@ -621,10 +660,10 @@ export const ConversationPicker = memo(function ConversationPicker({
     return options;
   }, [providerGroups]);
 
-  const activeProvider =
-    filters.provider && (!needProviders || providerOptions.some((p) => p.id === filters.provider))
-      ? filters.provider
-      : null;
+  const activeProviders = useMemo(
+    () => filters.providers.filter((id) => providerOptions.some((p) => p.id === id)),
+    [filters.providers, providerOptions],
+  );
 
   const { projectOptions, projectLabels, workspaceLabels, workspaceProjects } = useMemo(() => {
     const labels = new Map<string, string>();
@@ -722,7 +761,7 @@ export const ConversationPicker = memo(function ConversationPicker({
       if (agent.background) return false;
       if (!prefs.showSubagents && agent.parentAgentId) return false;
       if (activeProject && workspaceProjects.get(agent.workspace.key) !== activeProject) return false;
-      if (activeProvider && agent.provider !== activeProvider) return false;
+      if (activeProviders.length > 0 && !activeProviders.includes(agent.provider)) return false;
       if (filters.pinnedOnly && !pinnedWorkspaceKeys.has(agent.workspace.key)) return false;
       if (periodCutoff !== null) {
         const time = Date.parse(agent.lastActivityAt);
@@ -749,7 +788,7 @@ export const ConversationPicker = memo(function ConversationPicker({
     [
       prefs.showSubagents,
       activeProject,
-      activeProvider,
+      activeProviders,
       workspaceProjects,
       filters.pinnedOnly,
       pinnedWorkspaceKeys,
@@ -765,11 +804,19 @@ export const ConversationPicker = memo(function ConversationPicker({
     if (prefs.sortBy === "recent") return ORDER_RECENT;
     if (prefs.sortBy === "urgency") return ORDER_URGENCY;
     return (a: PluginAgentSnapshot, b: PluginAgentSnapshot) => {
-      const labelA = workspaceLabels.get(a.workspace.key) ?? a.title ?? "";
-      const labelB = workspaceLabels.get(b.workspace.key) ?? b.title ?? "";
-      return labelA.localeCompare(labelB);
+      const labelA = conversationSortLabel(
+        { title: a.title, parentAgentId: a.parentAgentId, workspaceKey: a.workspace.key },
+        workspaceLabels,
+        sharedWorkspaceKeys,
+      );
+      const labelB = conversationSortLabel(
+        { title: b.title, parentAgentId: b.parentAgentId, workspaceKey: b.workspace.key },
+        workspaceLabels,
+        sharedWorkspaceKeys,
+      );
+      return compareTitleLabels(labelA, labelB);
     };
-  }, [prefs.sortBy, workspaceLabels]);
+  }, [prefs.sortBy, workspaceLabels, sharedWorkspaceKeys]);
 
   const groupBy = useMemo(() => {
     if (effectiveGroupBy === "none") return undefined;
@@ -791,33 +838,61 @@ export const ConversationPicker = memo(function ConversationPicker({
   );
   const result = useAgents(agentQuery);
 
-  // Only run a separate ordering query when group sort differs from conversation sort (and isn't A–Z).
-  const needSeparateGroupOrder =
+  // Surface error / attention dots on collapsed group headers so hidden alerts stay visible.
+  const trackCollapsedAlerts =
     effectiveGroupBy !== "none" &&
-    prefs.groupSortBy !== "title" &&
-    prefs.groupSortBy !== prefs.sortBy &&
-    groupBy !== undefined;
-  const groupOrderQuery = useMemo(
+    groupBy !== undefined &&
+    needle.length === 0 &&
+    collapsedGroups.length > 0;
+  const collapsedErrorQuery = useMemo(
     () =>
-      needSeparateGroupOrder
+      trackCollapsedAlerts
         ? {
             hosts: hostFilterList,
-            where,
-            orderBy: prefs.groupSortBy === "urgency" ? ORDER_URGENCY : ORDER_RECENT,
+            where: (agent: PluginAgentSnapshot) =>
+              where(agent) && (agent.status === "error" || agent.attentionReason === "error"),
             groupBy,
           }
         : EMPTY_AGENT_GROUP_QUERY,
-    [needSeparateGroupOrder, hostFilterList, where, prefs.groupSortBy, groupBy],
+    [trackCollapsedAlerts, hostFilterList, where, groupBy],
   );
-  const groupOrderResult = useAgents(groupOrderQuery);
-  const groupOrderRank = useMemo(() => {
-    if (!needSeparateGroupOrder) return undefined;
-    const rank = new Map<string, number>();
-    for (let i = 0; i < groupOrderResult.length; i++) {
-      rank.set(groupOrderResult[i].key, i);
-    }
-    return rank;
-  }, [needSeparateGroupOrder, groupOrderResult]);
+  const collapsedAttentionQuery = useMemo(
+    () =>
+      trackCollapsedAlerts
+        ? {
+            hosts: hostFilterList,
+            where: (agent: PluginAgentSnapshot) => where(agent) && agent.requiresAttention,
+            groupBy,
+          }
+        : EMPTY_AGENT_GROUP_QUERY,
+    [trackCollapsedAlerts, hostFilterList, where, groupBy],
+  );
+  const collapsedReplyQuery = useMemo(
+    () =>
+      trackCollapsedAlerts
+        ? {
+            hosts: hostFilterList,
+            where: (agent: PluginAgentSnapshot) => where(agent) && toneOf(agent) === "reply",
+            groupBy,
+          }
+        : EMPTY_AGENT_GROUP_QUERY,
+    [trackCollapsedAlerts, hostFilterList, where, groupBy],
+  );
+  const collapsedErrorGroups = useAgents(collapsedErrorQuery);
+  const collapsedAttentionGroups = useAgents(collapsedAttentionQuery);
+  const collapsedReplyGroups = useAgents(collapsedReplyQuery);
+  const collapsedAlerts = useMemo(() => {
+    const tones = new Map<string, Tone[]>();
+    const collect = (groups: typeof collapsedErrorGroups, tone: Tone) => {
+      for (const group of groups) {
+        if (group.items.length > 0) tones.set(group.key, [...(tones.get(group.key) ?? []), tone]);
+      }
+    };
+    collect(collapsedErrorGroups, "error");
+    collect(collapsedReplyGroups, "reply");
+    collect(collapsedAttentionGroups, "review");
+    return tones;
+  }, [collapsedErrorGroups, collapsedReplyGroups, collapsedAttentionGroups]);
 
   const { items, firstRef, visibleCollapseKeys, allGroupsCollapsed } = useMemo(() => {
     const out: ListItem[] = [];
@@ -826,14 +901,14 @@ export const ConversationPicker = memo(function ConversationPicker({
     const forceExpanded = needle.length > 0;
     if (isGroupList(result)) {
       const sortedGroups = sortPickerGroups(result, {
-        sortBy: prefs.groupSortBy,
+        sortBy: prefs.sortBy,
         pinnedKeys: effectiveGroupBy === "project" ? pinnedProjectSet : undefined,
-        orderRank: groupOrderRank,
       });
       for (const group of sortedGroups) {
         const collapseKey = `${effectiveGroupBy}:${group.key}`;
         collapseKeys.push(collapseKey);
         const collapsed = !forceExpanded && collapsedGroupSet.has(collapseKey);
+        const alertTone = collapsed ? mostUrgentAlert(collapsedAlerts.get(group.key) ?? []) : null;
         const pinnable = effectiveGroupBy === "project" && group.key !== OTHER_PROJECT_KEY;
         const pinned = pinnable && pinnedProjectSet.has(group.key);
         out.push({
@@ -844,6 +919,7 @@ export const ConversationPicker = memo(function ConversationPicker({
           title: group.title ?? group.key,
           count: group.items.length,
           collapsed,
+          alertTone,
           pinnable,
           pinned,
           projectRef:
@@ -875,11 +951,11 @@ export const ConversationPicker = memo(function ConversationPicker({
     };
   }, [
     result,
-    prefs.groupSortBy,
-    groupOrderRank,
+    prefs.sortBy,
     effectiveGroupBy,
     pinnedProjectSet,
     collapsedGroupSet,
+    collapsedAlerts,
     needle,
     projectRefsByKey,
   ]);
@@ -900,7 +976,7 @@ export const ConversationPicker = memo(function ConversationPicker({
   }, [firstRef, firstWorkspaceId, onPick]);
 
   const clearFilters = useCallback(() => {
-    setFilters(DEFAULT_FILTER_STATE);
+    setPickerFilters((prev) => clearModalFilters(prev));
   }, []);
 
   const resetDisplay = useCallback(() => {
@@ -912,30 +988,18 @@ export const ConversationPicker = memo(function ConversationPicker({
       ...filters,
       hostId: activeHostFilter,
       project: activeProject,
-      provider: activeProvider,
+      providers: activeProviders,
     }),
-    [filters, activeHostFilter, activeProject, activeProvider],
+    [filters, activeHostFilter, activeProject, activeProviders],
   );
-  const activeFilterCount = countActiveFilters(resolvedFilters, prefs, multiHost);
-  const sessionFilterCount = countSessionFilters(resolvedFilters, multiHost);
-  const hasCustomSort =
-    prefs.sortBy !== "recent" || (effectiveGroupBy !== "none" && prefs.groupSortBy !== "recent");
-  const filterButtonHighlighted = activeFilterCount > 0 || hasCustomSort;
+  const activeFilterCount = countModalFilters(resolvedFilters);
+  const filterButtonHighlighted = activeFilterCount > 0;
 
-  const activeProviderOption = useMemo(
-    () => (activeProvider ? providerOptions.find((p) => p.id === activeProvider) ?? null : null),
-    [activeProvider, providerOptions],
-  );
-
-  const sortLabelOf = useCallback(
-    (sort: typeof prefs.sortBy) =>
-      sort === "urgency"
-        ? t("filter.sortUrgency")
-        : sort === "title"
-          ? t("filter.sortTitle")
-          : t("filter.sortRecent"),
-    [t],
-  );
+  const filterButtonLabel =
+    activeFilterCount > 0
+      ? `${t("filter.buttonLabel")} (${activeFilterCount})`
+      : t("filter.buttonLabel");
+  const displayButtonLabel = `${t("filter.displayLabel")} (${sortLabel(prefs.sortBy, t)})`;
 
   const activeChips = useMemo(() => {
     const chips: Array<{
@@ -946,29 +1010,25 @@ export const ConversationPicker = memo(function ConversationPicker({
       truncate?: boolean;
       onClear(): void;
     }> = [];
-    if (multiHost && activeHostFilter) {
-      chips.push({
-        key: "host",
-        label: hostLabels.get(activeHostFilter) ?? activeHostFilter,
-        icon: hostStyles.get(activeHostFilter) ?? null,
-        truncate: true,
-        onClear: () => setFilters((prev) => ({ ...prev, hostId: null, project: null })),
-      });
-    }
     if (activeProject) {
       chips.push({
         key: "project",
         label: projectLabels.get(activeProject) ?? activeProject,
         truncate: true,
-        onClear: () => setFilters((prev) => ({ ...prev, project: null })),
+        onClear: () => setPickerFilters((prev) => ({ ...prev, project: null })),
       });
     }
-    if (activeProvider) {
+    for (const provider of providerOptions) {
+      if (!activeProviders.includes(provider.id)) continue;
       chips.push({
-        key: "provider",
-        label: formatProviderName(activeProvider),
-        provider: { id: activeProvider, hostId: activeProviderOption?.hostId },
-        onClear: () => setFilters((prev) => ({ ...prev, provider: null })),
+        key: `provider:${provider.id}`,
+        label: provider.label,
+        provider,
+        onClear: () =>
+          setPickerFilters((prev) => ({
+            ...prev,
+            providers: toggleListValue(prev.providers, provider.id),
+          })),
       });
     }
     if (filters.status !== "all") {
@@ -976,7 +1036,7 @@ export const ConversationPicker = memo(function ConversationPicker({
         key: "status",
         label:
           filters.status === "active" ? t("filter.statusActive") : t("filter.statusAttention"),
-        onClear: () => setFilters((prev) => ({ ...prev, status: "all" })),
+        onClear: () => setPickerFilters((prev) => ({ ...prev, status: "all" })),
       });
     }
     if (filters.pinnedOnly) {
@@ -984,7 +1044,7 @@ export const ConversationPicker = memo(function ConversationPicker({
         key: "pinnedOnly",
         label: t("filter.pinnedOnly"),
         icon: { icon: "Pin", color: theme.colors.accent },
-        onClear: () => setFilters((prev) => ({ ...prev, pinnedOnly: false })),
+        onClear: () => setPickerFilters((prev) => ({ ...prev, pinnedOnly: false })),
       });
     }
     if (filters.period !== "all") {
@@ -997,51 +1057,19 @@ export const ConversationPicker = memo(function ConversationPicker({
       chips.push({
         key: "period",
         label: periodLabel,
-        onClear: () => setFilters((prev) => ({ ...prev, period: "all" })),
-      });
-    }
-    if (effectiveGroupBy !== "none" && prefs.groupSortBy !== "recent") {
-      const chipKey =
-        effectiveGroupBy === "host" ? "filter.hostSortChip" : "filter.projectSortChip";
-      chips.push({
-        key: "groupSort",
-        label: t(chipKey, { label: sortLabelOf(prefs.groupSortBy) }),
-        onClear: () => setPickerPrefs({ groupSortBy: "recent" }),
-      });
-    }
-    if (prefs.sortBy !== "recent") {
-      chips.push({
-        key: "sort",
-        label: t("filter.sortChip", { label: sortLabelOf(prefs.sortBy) }),
-        onClear: () => setPickerPrefs({ sortBy: "recent" }),
-      });
-    }
-    if (!prefs.showSubagents) {
-      chips.push({
-        key: "subagents",
-        label: t("filter.hideSubagentsChip"),
-        onClear: () => setPickerPrefs({ showSubagents: true }),
+        onClear: () => setPickerFilters((prev) => ({ ...prev, period: "all" })),
       });
     }
     return chips;
   }, [
-    multiHost,
-    activeHostFilter,
     activeProject,
-    activeProvider,
-    activeProviderOption,
+    activeProviders,
+    providerOptions,
     projectLabels,
     filters.status,
     filters.pinnedOnly,
     filters.period,
-    effectiveGroupBy,
-    prefs.groupSortBy,
-    prefs.sortBy,
-    prefs.showSubagents,
-    hostLabels,
-    hostStyles,
     theme.colors.accent,
-    sortLabelOf,
     t,
   ]);
 
@@ -1066,44 +1094,42 @@ export const ConversationPicker = memo(function ConversationPicker({
               accessibilityState={{ expanded: !item.collapsed }}
               accessibilityLabel={collapseLabel}
               disabled={needle.length > 0}
-              style={styles.sectionHeaderMain}
+              style={pressable(theme, styles.sectionHeaderMain)}
               onPress={() => toggleCollapseGroup(item.collapseKey)}
             >
               <Icon
                 name={item.collapsed ? "ChevronRight" : "ChevronDown"}
-                size={13}
+                size={HINT_ICON}
                 color={theme.colors.foregroundMuted}
               />
               {hasProjectIcon && item.projectRef ? (
-                <ProjectIcon project={item.projectRef} size={15} displayName={item.title} />
+                <ProjectIcon project={item.projectRef} size={LINE_ICON} displayName={item.title} />
               ) : headerHostStyle ? (
-                <Icon name={headerHostStyle.icon} size={14} color={headerHostStyle.color} />
+                <Icon name={headerHostStyle.icon} size={LINE_ICON} color={headerHostStyle.color} />
               ) : null}
               <Text style={styles.sectionTitle} numberOfLines={1}>
                 {item.title}
               </Text>
+              {item.alertTone ? (
+                <StatusDot
+                  accessibilityLabel={t("picker.groupAttentionLabel", { group: item.title })}
+                  color={toneColor(theme, item.alertTone)}
+                />
+              ) : null}
               <Text style={styles.sectionCount}>{item.count}</Text>
             </Pressable>
             {item.pinnable ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ selected: item.pinned }}
-                accessibilityLabel={pinLabel}
-                {...({ title: pinLabel } as object)}
-                hitSlop={ACTION_HIT_SLOP}
-                style={
-                  item.pinned
-                    ? styles.sectionPinBtn
-                    : [styles.sectionPinBtn, styles.sectionPinMuted]
-                }
-                onPress={() => togglePinProject(item.groupKey)}
-              >
-                <Icon
-                  name="Pin"
-                  size={12}
-                  color={item.pinned ? theme.colors.accent : theme.colors.foregroundMuted}
+              <View style={item.pinned ? null : styles.sectionPinMuted}>
+                <IconButton
+                  icon="Pin"
+                  title={pinLabel}
+                  iconSize={LINE_ICON}
+                  color={item.pinned ? theme.colors.accent : undefined}
+                  state={{ selected: item.pinned }}
+                  theme={theme}
+                  onPress={() => togglePinProject(item.groupKey)}
                 />
-              </Pressable>
+              </View>
             ) : null}
           </View>
         );
@@ -1149,103 +1175,168 @@ export const ConversationPicker = memo(function ConversationPicker({
   const listEmpty = useMemo(
     () => (
       <Text style={styles.hint}>
-        {needle || activeFilterCount > 0 ? t("picker.emptySearch") : t("picker.emptyList")}
+        {needle || activeFilterCount > 0 || activeHostFilter !== null
+          ? t("picker.emptySearch")
+          : t("picker.emptyList")}
       </Text>
     ),
-    [styles.hint, needle, activeFilterCount, t],
+    [styles.hint, needle, activeFilterCount, activeHostFilter, t],
   );
 
   return (
     <View style={styles.root}>
-      <View style={styles.toolbar}>
-        <View style={styles.searchRow}>
-          <Icon name="Search" size={14} color={theme.colors.foregroundMuted} />
-          <Input
-            value={query}
-            onChangeText={setQuery}
-            onSubmitEditing={submit}
-            placeholder={t("picker.searchPlaceholder")}
-            placeholderTextColor={theme.colors.foregroundMuted}
-            autoFocus={Platform.OS === "web" && !layout.compact}
-            autoCorrect={false}
-            autoCapitalize="none"
-            returnKeyType="go"
-            accessibilityLabel={t("picker.searchLabel")}
-            style={styles.search}
-          />
-          {query ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={t("picker.clearSearch")}
-              onPress={() => setQuery("")}
+      {multiHost ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={styles.hostTabsWrap}
+          contentContainerStyle={styles.hostTabsRow}
+        >
+          <Pressable
+            accessibilityRole="tab"
+            accessibilityState={{ selected: activeHostFilter === null }}
+            accessibilityLabel={t("picker.filterAllHostsLabel")}
+            hitSlop={3}
+            style={pressable(
+              theme,
+              activeHostFilter === null ? [styles.hostTab, styles.hostTabActive] : styles.hostTab,
+              activeHostFilter === null,
+            )}
+            onPress={() => setPickerFilters((prev) => ({ ...prev, hostId: null, project: null }))}
+          >
+            <Text
+              numberOfLines={1}
+              style={
+                activeHostFilter === null
+                  ? [styles.hostTabText, styles.hostTabTextActive]
+                  : styles.hostTabText
+              }
             >
-              <Icon name="X" size={14} color={theme.colors.foregroundMuted} />
-            </Pressable>
+              {t("common.allHosts")}
+            </Text>
+          </Pressable>
+          {hosts.map((h) => {
+            const active = activeHostFilter === h.serverId;
+            const label = h.label || h.serverId;
+            const offline = isHostOffline(h.status);
+            const hostStyle = hostStyles.get(h.serverId) ?? null;
+            const dotColor = offline
+              ? theme.colors.statusDanger
+              : h.status === "online"
+                ? theme.colors.accent
+                : theme.colors.foregroundMuted;
+            return (
+              <Pressable
+                key={h.serverId}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
+                accessibilityLabel={t("picker.filterHostLabel", { host: label })}
+                hitSlop={3}
+                style={pressable(
+                  theme,
+                  active ? [styles.hostTab, styles.hostTabActive] : styles.hostTab,
+                  active,
+                )}
+                onPress={() =>
+                  setPickerFilters((prev) => ({
+                    ...prev,
+                    hostId: active ? null : h.serverId,
+                    project: null,
+                  }))
+                }
+              >
+                {hostStyle ? (
+                  <Icon
+                    name={hostStyle.icon}
+                    size={LINE_ICON}
+                    color={offline ? theme.colors.statusDanger : hostStyle.color}
+                  />
+                ) : (
+                  <StatusDot color={dotColor} />
+                )}
+                <Text
+                  numberOfLines={1}
+                  style={
+                    active ? [styles.hostTabText, styles.hostTabTextActive] : styles.hostTabText
+                  }
+                >
+                  {label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      ) : null}
+
+      <View style={multiHost ? [styles.toolbar, styles.toolbarAfterHostTabs] : styles.toolbar}>
+        <SearchField
+          value={query}
+          onChangeText={setQuery}
+          onSubmitEditing={submit}
+          placeholder={t("picker.searchPlaceholder")}
+          autoFocus={Platform.OS === "web" && !layout.compact}
+          returnKeyType="go"
+          accessibilityLabel={t("picker.searchLabel")}
+          clearLabel={t("picker.clearSearch")}
+          theme={theme}
+          style={styles.search}
+        />
+        <View style={styles.toolbarButtons}>
+          {effectiveGroupBy !== "none" && visibleCollapseKeys.length > 1 && needle.length === 0 ? (
+            <IconButton
+              icon={allGroupsCollapsed ? "ChevronsUpDown" : "ChevronsDownUp"}
+              title={
+                allGroupsCollapsed ? t("picker.expandAllGroups") : t("picker.collapseAllGroups")
+              }
+              theme={theme}
+              onPress={toggleAllGroups}
+            />
+          ) : null}
+          <IconButton
+            icon="ArrowDownWideNarrow"
+            title={displayButtonLabel}
+            state={{ expanded: displayOpen }}
+            theme={theme}
+            onPress={() => setDisplayOpen(true)}
+          />
+          <IconButton
+            icon="Funnel"
+            title={filterButtonLabel}
+            state={{ expanded: filtersOpen }}
+            selected={filterButtonHighlighted}
+            color={filterButtonHighlighted ? theme.colors.foreground : undefined}
+            theme={theme}
+            onPress={() => setFiltersOpen(true)}
+          >
+            {activeFilterCount > 0 ? (
+              <View style={styles.filterCountBadge}>
+                <Text style={styles.filterCountText}>{activeFilterCount}</Text>
+              </View>
+            ) : null}
+          </IconButton>
+          {onOpenPairs ? (
+            <IconButton
+              icon="Bookmark"
+              title={t("pairsModal.pickerButton")}
+              color={hasPinnedPairs ? theme.colors.accent : undefined}
+              theme={theme}
+              onPress={onOpenPairs}
+            >
+              {hasPinnedPairs ? (
+                <StatusDot color={theme.colors.accent} style={styles.filterBadge} />
+              ) : null}
+            </IconButton>
+          ) : null}
+          {canCreateConversation ? (
+            <IconButton
+              icon="Plus"
+              title={t("create.buttonLabel")}
+              color={theme.colors.foreground}
+              theme={theme}
+              onPress={() => setCreateOpen(true)}
+            />
           ) : null}
         </View>
-        {effectiveGroupBy !== "none" && visibleCollapseKeys.length > 1 && needle.length === 0 ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={
-              allGroupsCollapsed ? t("picker.expandAllGroups") : t("picker.collapseAllGroups")
-            }
-            {...({
-              title: allGroupsCollapsed
-                ? t("picker.expandAllGroups")
-                : t("picker.collapseAllGroups"),
-            } as object)}
-            style={styles.filterBtn}
-            onPress={toggleAllGroups}
-          >
-            <Icon
-              name={allGroupsCollapsed ? "ChevronsUpDown" : "ChevronsDownUp"}
-              size={15}
-              color={theme.colors.foregroundMuted}
-            />
-          </Pressable>
-        ) : null}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={t("filter.buttonLabel")}
-          accessibilityState={{ expanded: filtersOpen }}
-          {...({ title: t("filter.buttonLabel") } as object)}
-          style={filterButtonHighlighted ? [styles.filterBtn, styles.filterBtnActive] : styles.filterBtn}
-          onPress={() => setFiltersOpen(true)}
-        >
-          <Icon
-            name="Settings2"
-            size={15}
-            color={filterButtonHighlighted ? theme.colors.foreground : theme.colors.foregroundMuted}
-          />
-          {filterButtonHighlighted ? <View style={styles.filterBadge} /> : null}
-        </Pressable>
-        {onOpenPairs ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={t("pairsModal.pickerButton")}
-            {...({ title: t("pairsModal.pickerButton") } as object)}
-            style={hasPinnedPairs ? [styles.filterBtn, styles.filterBtnActive] : styles.filterBtn}
-            onPress={onOpenPairs}
-          >
-            <Icon
-              name="Bookmark"
-              size={15}
-              color={hasPinnedPairs ? theme.colors.accent : theme.colors.foregroundMuted}
-            />
-            {hasPinnedPairs ? <View style={styles.filterBadge} /> : null}
-          </Pressable>
-        ) : null}
-        {canCreateConversation ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={t("create.buttonLabel")}
-            {...({ title: t("create.buttonLabel") } as object)}
-            style={styles.filterBtn}
-            onPress={() => setCreateOpen(true)}
-          >
-            <Icon name="Plus" size={16} color={theme.colors.foreground} />
-          </Pressable>
-        ) : null}
       </View>
 
       {activeChips.length > 0 ? (
@@ -1260,18 +1351,19 @@ export const ConversationPicker = memo(function ConversationPicker({
               key={chip.key}
               accessibilityRole="button"
               accessibilityLabel={t("filter.removeFilter", { label: chip.label })}
-              style={styles.activeChip}
+              hitSlop={3}
+              style={pressable(theme, styles.activeChip, true)}
               onPress={chip.onClear}
             >
               {chip.provider && hasProviderIcon ? (
                 <ProviderIcon
                   provider={chip.provider.id}
                   hostId={chip.provider.hostId}
-                  size={12}
+                  size={LINE_ICON}
                   color={theme.colors.foregroundMuted}
                 />
               ) : chip.icon ? (
-                <Icon name={chip.icon.icon} size={12} color={chip.icon.color} />
+                <Icon name={chip.icon.icon} size={LINE_ICON} color={chip.icon.color} />
               ) : null}
               <Text
                 style={chip.truncate ? styles.activeChipTextTruncate : styles.activeChipText}
@@ -1279,14 +1371,15 @@ export const ConversationPicker = memo(function ConversationPicker({
               >
                 {chip.label}
               </Text>
-              <Icon name="X" size={11} color={theme.colors.foregroundMuted} />
+              <Icon name="X" size={HINT_ICON} color={theme.colors.foregroundMuted} />
             </Pressable>
           ))}
-          {sessionFilterCount > 1 ? (
+          {activeChips.length > 1 ? (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={t("filter.clearFilters")}
-              style={styles.resetChip}
+              hitSlop={3}
+              style={pressable(theme, styles.resetChip)}
               onPress={clearFilters}
             >
               <Text style={styles.resetChipText}>{t("filter.clearFiltersShort")}</Text>
@@ -1305,6 +1398,11 @@ export const ConversationPicker = memo(function ConversationPicker({
         maxToRenderPerBatch={8}
         windowSize={5}
         renderItem={renderItem}
+        ListHeaderComponent={
+          needle.length === 0 && activeFilterCount === 0 && activeHostFilter === null
+            ? (listHeader ?? null)
+            : null
+        }
         ListEmptyComponent={listEmpty}
       />
 
@@ -1313,18 +1411,26 @@ export const ConversationPicker = memo(function ConversationPicker({
         onOpenChange={setFiltersOpen}
         theme={theme}
         t={t}
-        hosts={hosts}
-        hostStyles={hostStyles}
-        multiHost={multiHost}
+        compact={layout.compact}
         projects={sortedProjectOptions}
         pinnedProjects={pinnedProjectSet}
         hasPinnedWorkspaces={hasPinnedConversation}
         providers={providerOptions}
         filters={resolvedFilters}
-        prefs={prefs}
-        onChangeFilters={setFilters}
-        onChangePrefs={setPickerPrefs}
+        onChangeFilters={setPickerFilters}
         onClearFilters={clearFilters}
+      />
+
+      <PickerDisplayModal
+        open={displayOpen}
+        onOpenChange={setDisplayOpen}
+        theme={theme}
+        t={t}
+        compact={layout.compact}
+        multiHost={multiHost}
+        hasActiveHostFilter={activeHostFilter !== null}
+        prefs={prefs}
+        onChangePrefs={setPickerPrefs}
         onResetDisplay={resetDisplay}
       />
 

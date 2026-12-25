@@ -3,11 +3,13 @@ import { memo, useEffect, useRef, useSyncExternalStore } from "react";
 import { Dimensions } from "react-native";
 import {
   createSplitStoreCore,
+  DEFAULT_PICKER_FILTERS,
   DEFAULT_PICKER_PREFS,
   DEFAULT_SPLIT_UI,
   nextComposerMode,
   pendingNativeAfterAssign,
   pendingNativeAfterSwap,
+  samePickerFilters,
   sameSplitUi,
   splitUiAfterSwap,
   splitUiForCompare,
@@ -18,6 +20,7 @@ import {
   type ComposerModes,
   type HydratableLayout,
   type PendingNativeSession,
+  type PickerFilterState,
   type PickerPrefs,
   type RecentPair,
   type Side,
@@ -26,6 +29,7 @@ import {
   type SplitRatios,
   type SplitStoreChanges,
   type SplitUiState,
+  type StatusFilter,
   type UndoSnapshot,
 } from "../shared/logic";
 import { layoutSettings, type LayoutSettings } from "../shared/settings";
@@ -42,16 +46,20 @@ export {
   composerPropFor,
   computeConversationLabels,
   createSplitStoreCore,
+  DEFAULT_PICKER_FILTERS,
   DEFAULT_RATIOS,
   DEFAULT_SPLIT_UI,
   effectiveComposerProp,
   extractLastAssistantMessage,
   fold,
   formatProviderName,
+  formatSlotSubtitle,
   isNewNativeSession,
   isPairPinned,
   matchesPeriodFilter,
   MAX_COLLAPSED_GROUPS,
+  MAX_COLLAPSED_PROJECT_PILLS,
+  MAX_INLINE_PAIRS,
   MAX_PINNED_PAIRS,
   MAX_PINNED_PROJECTS,
   MAX_RECENT_PAIRS,
@@ -76,6 +84,7 @@ export {
   sameCompareSession,
   sameComposerModes,
   samePairMembers,
+  samePickerFilters,
   samePickerPrefs,
   sameRatios,
   sameRecentPair,
@@ -83,6 +92,8 @@ export {
   sameSplitUi,
   sameStringList,
   sameTarget,
+  selectInlinePairs,
+  selectVisibleProjectPills,
   setCollapsedGroupsForKeys,
   shouldCaptureUndo,
   sideFacing,
@@ -107,8 +118,10 @@ export {
   type ComposerModes,
   type ConversationLabelInput,
   type ConversationLabels,
+  type InlinePairsSelection,
   type PendingNativeSession,
   type PeriodFilter,
+  type PickerFilterState,
   type Placement,
   type ProjectGroupEntry,
   type ProjectOption,
@@ -123,6 +136,7 @@ export {
   type SplitOrientation,
   type SplitRatios,
   type SplitUiState,
+  type StatusFilter,
   type TimelineEntryLike,
   type UndoSnapshot,
 } from "../shared/logic";
@@ -132,10 +146,11 @@ export type SplitState = HydratableLayout;
 const COMPACT_WIDTH_FALLBACK = 768;
 
 let uiState: SplitUiState = DEFAULT_SPLIT_UI;
+let pickerFilters: PickerFilterState = DEFAULT_PICKER_FILTERS;
 let pendingNative: PendingNativeSession | null = null;
 let lastKnownCompact: boolean | null = null;
 let currentHostId: string | null = null;
-let sidebarReportsActive = false;
+let activeSidebarReporters = 0;
 let mountedScreens = 0;
 
 const stateListeners = new Set<() => void>();
@@ -144,6 +159,8 @@ const ratioListeners = new Set<() => void>();
 const orientationListeners = new Set<() => void>();
 const composerListeners = new Set<() => void>();
 const prefsListeners = new Set<() => void>();
+const pickerFiltersListeners = new Set<() => void>();
+const compactViewportListeners = new Set<() => void>();
 const recentPairsListeners = new Set<() => void>();
 const pinnedPairsListeners = new Set<() => void>();
 const pinnedProjectsListeners = new Set<() => void>();
@@ -187,15 +204,27 @@ function dispatchChanges(changes: SplitStoreChanges) {
 const core = createSplitStoreCore(dispatchChanges);
 
 export function setCompactViewport(compact: boolean) {
+  if (lastKnownCompact === compact) return;
   lastKnownCompact = compact;
+  notify(compactViewportListeners);
+}
+
+export function subscribeCompactViewport(listener: () => void): () => void {
+  compactViewportListeners.add(listener);
+  return () => {
+    compactViewportListeners.delete(listener);
+  };
 }
 
 export function setCurrentHostId(hostId: string | null) {
   currentHostId = hostId;
 }
 
-export function setSidebarSplitActive(active: boolean) {
-  sidebarReportsActive = active;
+export function registerSidebarSplitActive(): () => void {
+  activeSidebarReporters += 1;
+  return () => {
+    activeSidebarReporters = Math.max(0, activeSidebarReporters - 1);
+  };
 }
 
 export function registerSplitScreenMount(): () => void {
@@ -207,7 +236,7 @@ export function registerSplitScreenMount(): () => void {
 
 /** True when Split View is currently mounted and reported as the active screen by the sidebar. */
 export function isSplitScreenActive(): boolean {
-  return sidebarReportsActive && mountedScreens > 0;
+  return activeSidebarReporters > 0 && mountedScreens > 0;
 }
 
 /** True on phones or narrow mobile web viewports where desktop workspace splits are not useful. */
@@ -361,6 +390,23 @@ export function resetPickerPrefs() {
   core.setPickerPrefs(DEFAULT_PICKER_PREFS);
 }
 
+export function getPickerFilters(): PickerFilterState {
+  return pickerFilters;
+}
+
+export function setPickerFilters(
+  next: PickerFilterState | ((prev: PickerFilterState) => PickerFilterState),
+) {
+  const resolved = typeof next === "function" ? next(pickerFilters) : next;
+  if (samePickerFilters(pickerFilters, resolved)) return;
+  pickerFilters = resolved;
+  notify(pickerFiltersListeners);
+}
+
+export function resetPickerFilters() {
+  setPickerFilters(DEFAULT_PICKER_FILTERS);
+}
+
 function setUiState(next: SplitUiState) {
   if (sameSplitUi(uiState, next)) return;
   uiState = next;
@@ -470,6 +516,7 @@ const subscribeRatio = subscribeTo(ratioListeners);
 const subscribeOrientation = subscribeTo(orientationListeners);
 const subscribeComposer = subscribeTo(composerListeners);
 const subscribePrefs = subscribeTo(prefsListeners);
+const subscribePickerFilters = subscribeTo(pickerFiltersListeners);
 const subscribeRecentPairs = subscribeTo(recentPairsListeners);
 const subscribePinnedPairs = subscribeTo(pinnedPairsListeners);
 const subscribePinnedProjects = subscribeTo(pinnedProjectsListeners);
@@ -502,6 +549,11 @@ export function useComposerModes(): ComposerModes {
 /** Subscribes only to picker display preferences. */
 export function usePickerPrefs(): PickerPrefs {
   return useSyncExternalStore(subscribePrefs, getPickerPrefs, getPickerPrefs);
+}
+
+/** Subscribes to session-level picker filters shared across left/right picker transitions. */
+export function usePickerFilters(): PickerFilterState {
+  return useSyncExternalStore(subscribePickerFilters, getPickerFilters, getPickerFilters);
 }
 
 /** Subscribes only to the list of recently opened conversation pairs. */
@@ -559,10 +611,11 @@ function activeWriter(): PersistenceWriter | undefined {
 export function resetStore() {
   core.reset();
   uiState = DEFAULT_SPLIT_UI;
+  pickerFilters = DEFAULT_PICKER_FILTERS;
   pendingNative = null;
   lastKnownCompact = null;
   currentHostId = null;
-  sidebarReportsActive = false;
+  activeSidebarReporters = 0;
   mountedScreens = 0;
   writers.clear();
   stateListeners.clear();
@@ -571,6 +624,8 @@ export function resetStore() {
   orientationListeners.clear();
   composerListeners.clear();
   prefsListeners.clear();
+  pickerFiltersListeners.clear();
+  compactViewportListeners.clear();
   recentPairsListeners.clear();
   pinnedPairsListeners.clear();
   pinnedProjectsListeners.clear();

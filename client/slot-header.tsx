@@ -4,7 +4,6 @@ import { useAgent, useWorkspace } from "@getpaseo/plugin/client";
 import { AgentChat, Icon, Modal, ProviderIcon, Shortcut } from "@getpaseo/plugin/client/ui";
 import { memo, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { Platform, Pressable, Text, View, type LayoutChangeEvent } from "react-native";
-import { ACTION_HIT_SLOP, ACTION_ICON_SIZE } from "./divider";
 import { canBroadcast } from "./broadcast-modal";
 import { canForwardAnswer } from "./forward-modal";
 import { useSplitTranslation } from "./i18n";
@@ -15,6 +14,7 @@ import { canAskSecondOpinion } from "./second-opinion-modal";
 import {
   formatConversationLabels,
   isHostOffline,
+  mostUrgentAlert,
   pickerForText,
   readOnlyToggleTitle,
   selectAttentionFields,
@@ -31,6 +31,7 @@ import {
 } from "./status";
 import {
   effectiveComposerProp,
+  formatSlotSubtitle,
   other,
   SIDES,
   sidePlacement,
@@ -42,6 +43,21 @@ import {
   type Slots,
   type SplitOrientation,
 } from "./store";
+import {
+  ActionButton,
+  CONTROL_SIZE,
+  HINT_ICON,
+  IconButton,
+  LINE_ICON,
+  LineIcon,
+  PRESS_SIZE,
+  pressable,
+  RADIUS,
+  StatusDot,
+  textSize,
+  titleSize,
+  TOUCH,
+} from "./ui";
 
 type Theme = PluginScreenProps["theme"];
 type Navigation = PluginScreenProps["navigation"];
@@ -72,37 +88,38 @@ export interface SlotActions {
   onClear(side: Side): void;
 }
 
-export function useSlotStyles(theme: Theme, compact: boolean) {
+export function useSlotStyles(theme: Theme) {
   return useMemo(
     () => ({
       fill: { flex: 1, minWidth: 0, minHeight: 0 },
       tabs: {
         flexDirection: "row" as const,
+        alignItems: "center" as const,
         gap: 6,
-        padding: 6,
+        paddingHorizontal: 8,
+        paddingVertical: TOUCH ? 0 : 5,
+        minHeight: PRESS_SIZE,
         borderBottomWidth: 1,
         borderColor: theme.colors.border,
         backgroundColor: theme.colors.surface1,
       },
-      tab: {
-        flex: 1,
-        minWidth: 0,
+      tab: { flex: 1, minWidth: 0, height: PRESS_SIZE, justifyContent: "center" as const },
+      tabFace: {
         flexDirection: "row" as const,
         alignItems: "center" as const,
         gap: 6,
+        height: CONTROL_SIZE,
         paddingHorizontal: 10,
-        paddingVertical: 8,
-        borderRadius: 8,
+        borderRadius: RADIUS.box,
       },
-      tabActive: { backgroundColor: theme.colors.surface2 },
-      tabText: { flexShrink: 1, color: theme.colors.foregroundMuted, fontSize: theme.fontSize?.sm ?? 13 },
-      tabTextActive: { flexShrink: 1, color: theme.colors.foreground, fontSize: theme.fontSize?.sm ?? 13 },
+      tabText: { flexShrink: 1, color: theme.colors.foregroundMuted, fontSize: textSize(theme) },
+      tabTextActive: { flexShrink: 1, color: theme.colors.foreground, fontSize: textSize(theme) },
       header: {
         flexDirection: "row" as const,
         alignItems: "center" as const,
         gap: 6,
-        paddingHorizontal: 10,
-        paddingVertical: 6,
+        paddingHorizontal: 8,
+        paddingVertical: TOUCH ? 1 : 4,
         borderTopWidth: 2,
         borderTopColor: "transparent",
         borderBottomWidth: 1,
@@ -112,44 +129,26 @@ export function useSlotStyles(theme: Theme, compact: boolean) {
       headerActive: {
         borderTopColor: theme.colors.accent,
       },
-      heading: { flex: 1, minWidth: 0 },
+      heading: {
+        flex: 1,
+        minWidth: 0,
+        minHeight: PRESS_SIZE,
+        justifyContent: "center" as const,
+        paddingHorizontal: 4,
+        borderRadius: RADIUS.button,
+      },
       titleLine: { flexDirection: "row" as const, alignItems: "center" as const, gap: 6 },
-      title: { flexShrink: 1, color: theme.colors.foreground, fontSize: theme.fontSize?.sm ?? 13 },
+      title: { flexShrink: 1, color: theme.colors.foreground, fontSize: titleSize(theme) },
       subtitleLine: { flexDirection: "row" as const, alignItems: "center" as const, gap: 4 },
-      subtitle: { flexShrink: 1, color: theme.colors.foregroundMuted, fontSize: theme.fontSize?.sm ?? 12 },
-      dot: { width: 8, height: 8, borderRadius: 4 },
-      actions: { flexDirection: "row" as const, alignItems: "center" as const, gap: 2 },
+      subtitle: { flexShrink: 1, color: theme.colors.foregroundMuted, fontSize: textSize(theme) },
+      actions: { flexDirection: "row" as const, alignItems: "center" as const, gap: TOUCH ? 0 : 2 },
       actionSeparator: {
         width: 1,
         height: 14,
         marginHorizontal: 3,
         backgroundColor: theme.colors.border,
       },
-      button: {
-        flexDirection: "row" as const,
-        alignItems: "center" as const,
-        gap: 4,
-        paddingHorizontal: compact ? 6 : 4,
-        paddingVertical: compact ? 8 : 4,
-        borderRadius: 6,
-      },
-      buttonBadge: {
-        position: "absolute" as const,
-        top: compact ? 4 : 1,
-        right: compact ? 3 : 1,
-        width: 7,
-        height: 7,
-        borderRadius: 3.5,
-      },
-      toggleOn: { paddingHorizontal: compact ? 6 : 6, backgroundColor: theme.colors.surface2 },
-      toggleOnText: { color: theme.colors.accent, fontSize: theme.fontSize?.sm ?? 12 },
-      tabToggleButton: {
-        paddingHorizontal: 10,
-        paddingVertical: 8,
-        borderRadius: 8,
-        alignItems: "center" as const,
-        justifyContent: "center" as const,
-      },
+      buttonBadge: { position: "absolute" as const, top: 4, right: 4 },
       empty: {
         flex: 1,
         minWidth: 0,
@@ -161,65 +160,21 @@ export function useSlotStyles(theme: Theme, compact: boolean) {
       },
       emptyTitle: {
         color: theme.colors.foreground,
-        fontSize: theme.fontSize?.base ?? 14,
+        fontSize: titleSize(theme),
         textAlign: "center" as const,
       },
       emptyText: {
         color: theme.colors.foregroundMuted,
-        fontSize: theme.fontSize?.sm ?? 13,
+        fontSize: textSize(theme),
         textAlign: "center" as const,
         maxWidth: 300,
       },
-      primary: {
-        marginTop: 4,
-        paddingHorizontal: 14,
-        paddingVertical: 9,
-        borderRadius: 8,
-        backgroundColor: theme.colors.accent,
-      },
-      primaryText: { color: theme.colors.accentForeground, fontSize: theme.fontSize?.sm ?? 13 },
     }),
-    [theme, compact],
+    [theme],
   );
 }
 
 export type SlotStyles = ReturnType<typeof useSlotStyles>;
-
-export function IconButton({
-  icon,
-  title,
-  theme,
-  styles,
-  active,
-  badgeColor,
-  onPress,
-}: {
-  icon: string;
-  title: string;
-  theme: Theme;
-  styles: SlotStyles;
-  active?: boolean;
-  badgeColor?: string;
-  onPress(): void;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={title}
-      {...({ title } as object)}
-      hitSlop={ACTION_HIT_SLOP}
-      style={styles.button}
-      onPress={onPress}
-    >
-      <Icon
-        name={icon}
-        size={ACTION_ICON_SIZE}
-        color={active ? theme.colors.accent : theme.colors.foregroundMuted}
-      />
-      {badgeColor ? <View style={[styles.buttonBadge, { backgroundColor: badgeColor }]} /> : null}
-    </Pressable>
-  );
-}
 
 /**
  * Restore button shown while a pane is maximized; only subscribes to the hidden opposite pane's
@@ -247,24 +202,17 @@ function RestoreButtonWithAlert({
   );
   const { statuses } = useHostInfo();
   const otherOffline = otherHostId ? isHostOffline(statuses.get(otherHostId) ?? null) : false;
-  const otherTone = toneOf(otherAgent);
-  const badgeColor =
-    otherOffline || otherTone === "error"
-      ? theme.colors.statusDanger
-      : otherTone === "attention"
-        ? theme.colors.statusWarning
-        : undefined;
-  const title = badgeColor ? t("slot.restoreWithAlert") : t("slot.restore");
+  const alert = otherOffline ? "error" : mostUrgentAlert([toneOf(otherAgent)]);
 
   return (
     <IconButton
       icon="Minimize2"
-      title={title}
+      title={alert ? t("slot.restoreWithAlert") : t("slot.restore")}
       theme={theme}
-      styles={styles}
-      badgeColor={badgeColor}
       onPress={onPress}
-    />
+    >
+      {alert ? <StatusDot color={toneColor(theme, alert)} style={styles.buttonBadge} /> : null}
+    </IconButton>
   );
 }
 
@@ -273,38 +221,68 @@ function WatchToggle({
   mode,
   showLabel,
   theme,
-  styles,
   onPress,
 }: {
   mode: ComposerMode;
   showLabel: boolean;
   theme: Theme;
-  styles: SlotStyles;
   onPress(): void;
 }) {
   const { t } = useSplitTranslation();
   const on = mode === "watch";
-  const title = readOnlyToggleTitle(t, mode);
   return (
-    <Pressable
-      accessibilityRole="switch"
-      accessibilityState={{ checked: on }}
-      accessibilityLabel={title}
-      {...({ title } as object)}
-      hitSlop={4}
-      style={[styles.button, on ? styles.toggleOn : null]}
+    <IconButton
+      icon="Eye"
+      title={readOnlyToggleTitle(t, mode)}
+      role="switch"
+      state={{ checked: on }}
+      selected={on}
+      color={on ? theme.colors.accent : undefined}
+      label={on && showLabel ? { text: t("slot.readOnly"), color: theme.colors.accent } : null}
+      theme={theme}
       onPress={onPress}
-    >
-      <Icon name="Eye" size={15} color={on ? theme.colors.accent : theme.colors.foregroundMuted} />
-      {on && showLabel ? <Text style={styles.toggleOnText}>{t("slot.readOnly")}</Text> : null}
-    </Pressable>
+    />
   );
 }
 
-function PrimaryButton({ title, styles, onPress }: { title: string; styles: SlotStyles; onPress(): void }) {
+function MenuRow({
+  icon,
+  iconColor,
+  label,
+  shortcut,
+  theme,
+  onPress,
+}: {
+  icon: string;
+  iconColor?: string;
+  label: string;
+  /** Id of the action whose keys are shown on the right. */
+  shortcut?: string;
+  theme: Theme;
+  onPress(): void;
+}) {
   return (
-    <Pressable accessibilityRole="button" style={styles.primary} onPress={onPress}>
-      <Text style={styles.primaryText}>{title}</Text>
+    <Pressable
+      accessibilityRole="button"
+      style={pressable(theme, {
+        minHeight: TOUCH ? 44 : 40,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 10,
+        paddingHorizontal: 12,
+        paddingVertical: 4,
+        borderRadius: RADIUS.box,
+        borderWidth: 1,
+        borderColor: theme.colors.border,
+        backgroundColor: theme.colors.surface1,
+      })}
+      onPress={onPress}
+    >
+      <Icon name={icon} size={LINE_ICON} color={iconColor ?? theme.colors.foregroundMuted} />
+      <Text style={{ flex: 1, color: theme.colors.foreground, fontSize: titleSize(theme) }}>
+        {label}
+      </Text>
+      {shortcut && hasShortcut ? <Shortcut action={shortcut} /> : null}
     </Pressable>
   );
 }
@@ -425,23 +403,25 @@ export const ConversationSlot = memo(function ConversationSlot({
   }, [chatReady]);
 
   const place = [summary.workspaceTitle ?? summary.project, summary.host].filter(Boolean).join(" · ");
+  const hostOffline = isHostOffline(summary.hostStatus);
+  const statusUrgent = hostOffline || summary.tone !== "idle";
   const compactPlaceHeading =
     compact && orientation === "horizontal" && !preferAgentTitle && !summary.agent?.parentAgentId;
   const heading = compactPlaceHeading ? place || summary.agentTitle || summary.title : summary.title;
   const subtitle = compactPlaceHeading
     ? [summary.status, place ? summary.agentTitle : null].filter(Boolean).join(" · ")
-    : [
-        summary.workspaceTitle ?? summary.project,
-        summary.host,
-        summary.status,
-        summary.agentTitle,
-      ]
-        .filter(Boolean)
-        .join(" · ");
+    : formatSlotSubtitle({
+        place: summary.workspaceTitle ?? summary.project,
+        host: summary.host,
+        status: summary.status,
+        statusFirst: statusUrgent,
+        agentTitle: summary.agentTitle,
+      });
   const showHostIconInHeading = Boolean(compactPlaceHeading && summary.host && summary.hostStyle);
-  const showHostIconInSubtitle = Boolean(!compactPlaceHeading && summary.host && summary.hostStyle);
+  const showHostIconInSubtitle = Boolean(
+    !compactPlaceHeading && !statusUrgent && summary.host && summary.hostStyle,
+  );
 
-  const hostOffline = isHostOffline(summary.hostStatus);
   const missingSettled = useMissingSettled(
     !summary.agent && summary.hostStatus === "online",
     `${summary.effectiveHostId}:${target.agentId}`,
@@ -492,31 +472,11 @@ export const ConversationSlot = memo(function ConversationSlot({
     ? t("slot.swapAndRestore")
     : t(orientation === "vertical" ? "slot.swapVertical" : "slot.swap");
 
-  const menuRowStyle = useMemo(
+  const menuStyles = useMemo(
     () => ({
-      row: {
-        flexDirection: "row" as const,
-        alignItems: "center" as const,
-        gap: 10,
-        paddingHorizontal: 12,
-        paddingVertical: 11,
-        borderRadius: 8,
-        borderWidth: 1,
-        borderColor: theme.colors.border,
-        backgroundColor: theme.colors.surface1,
-      },
       list: { gap: 8 },
-      sectionHeading: {
-        color: theme.colors.foregroundMuted,
-        fontSize: Math.max(11, (theme.fontSize?.sm ?? 12) - 1),
-        paddingHorizontal: 2,
-      },
+      sectionHeading: { color: theme.colors.foregroundMuted, fontSize: textSize(theme) },
       sectionSpacer: { marginTop: 6 },
-      label: {
-        flex: 1,
-        color: theme.colors.foreground,
-        fontSize: theme.fontSize?.sm ?? 13,
-      },
     }),
     [theme],
   );
@@ -528,33 +488,37 @@ export const ConversationSlot = memo(function ConversationSlot({
         onLayout={handleHeaderLayout}
       >
         {hostOffline ? (
-          <View style={[styles.dot, { backgroundColor: theme.colors.statusDanger }]} />
+          <StatusDot color={theme.colors.statusDanger} />
         ) : summary.tone === "idle" ? null : (
-          <View style={[styles.dot, { backgroundColor: toneColor(theme, summary.tone) }]} />
+          <StatusDot color={toneColor(theme, summary.tone)} />
         )}
         {/* The title is the conversation switcher: press it to pick another conversation. */}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`${t("slot.change")}: ${heading ?? ""}`}
           {...({ title: t("slot.change") } as object)}
-          style={styles.heading}
+          style={pressable(theme, styles.heading)}
           onPress={() => actions.onPick(side)}
         >
           <View style={styles.titleLine}>
             {hasProviderIcon && summary.agent ? (
-              <ProviderIcon
-                provider={summary.agent.provider}
-                hostId={summary.effectiveHostId}
-                size={13}
-                color={theme.colors.foregroundMuted}
-              />
+              <LineIcon>
+                <ProviderIcon
+                  provider={summary.agent.provider}
+                  hostId={summary.effectiveHostId}
+                  size={LINE_ICON}
+                  color={theme.colors.foregroundMuted}
+                />
+              </LineIcon>
             ) : null}
             {showHostIconInHeading && summary.hostStyle ? (
-              <Icon
-                name={summary.hostStyle.icon}
-                size={12}
-                color={hostOffline ? theme.colors.statusDanger : summary.hostStyle.color}
-              />
+              <LineIcon>
+                <Icon
+                  name={summary.hostStyle.icon}
+                  size={HINT_ICON}
+                  color={hostOffline ? theme.colors.statusDanger : summary.hostStyle.color}
+                />
+              </LineIcon>
             ) : null}
             <Text
               style={styles.title}
@@ -563,16 +527,20 @@ export const ConversationSlot = memo(function ConversationSlot({
             >
               {heading}
             </Text>
-            <Icon name="ChevronDown" size={13} color={theme.colors.foregroundMuted} />
+            <LineIcon>
+              <Icon name="ChevronDown" size={HINT_ICON} color={theme.colors.foregroundMuted} />
+            </LineIcon>
           </View>
           {subtitle ? (
             showHostIconInSubtitle && summary.hostStyle ? (
               <View style={styles.subtitleLine}>
-                <Icon
-                  name={summary.hostStyle.icon}
-                  size={11}
-                  color={hostOffline ? theme.colors.statusDanger : summary.hostStyle.color}
-                />
+                <LineIcon>
+                  <Icon
+                    name={summary.hostStyle.icon}
+                    size={HINT_ICON}
+                    color={hostOffline ? theme.colors.statusDanger : summary.hostStyle.color}
+                  />
+                </LineIcon>
                 <Text style={styles.subtitle} numberOfLines={1}>
                   {subtitle}
                 </Text>
@@ -595,7 +563,6 @@ export const ConversationSlot = memo(function ConversationSlot({
               otherTarget={otherTarget}
               orientation={orientation}
               fallbackHostId={fallbackHostId}
-              compact={compact}
               theme={theme}
               onOpenOpposite={actions.onOpenLinked}
             />
@@ -606,7 +573,6 @@ export const ConversationSlot = memo(function ConversationSlot({
               mode={composerMode}
               showLabel={wideHeader}
               theme={theme}
-              styles={styles}
               onPress={() => actions.onCycleComposer(side)}
             />
           ) : null}
@@ -624,7 +590,6 @@ export const ConversationSlot = memo(function ConversationSlot({
                 icon="Maximize2"
                 title={t("slot.maximize")}
                 theme={theme}
-                styles={styles}
                 onPress={() => actions.onToggleMaximize(side)}
               />
             )
@@ -635,7 +600,6 @@ export const ConversationSlot = memo(function ConversationSlot({
               icon="MoreHorizontal"
               title={t("slot.moreActions")}
               theme={theme}
-              styles={styles}
               onPress={() => setMenuOpen(true)}
             />
           ) : showOpenNativeAction && navigation ? (
@@ -643,7 +607,6 @@ export const ConversationSlot = memo(function ConversationSlot({
               icon="SquareArrowOutUpRight"
               title={t("slot.openInPaseo")}
               theme={theme}
-              styles={styles}
               onPress={() =>
                 navigation.openAgent({
                   agentId: target.agentId,
@@ -656,7 +619,6 @@ export const ConversationSlot = memo(function ConversationSlot({
             icon="X"
             title={t("slot.clear")}
             theme={theme}
-            styles={styles}
             onPress={() => actions.onClear(side)}
           />
         </View>
@@ -669,42 +631,37 @@ export const ConversationSlot = memo(function ConversationSlot({
           icon={<Icon name="MoreHorizontal" size={16} color={theme.colors.foreground} />}
         >
           <Modal.Content>
-            <View style={menuRowStyle.list}>
+            <View style={menuStyles.list}>
               {showMenuSections ? (
-                <Text style={menuRowStyle.sectionHeading}>
-                  {t("slot.menuConversationSection")}
-                </Text>
+                <Text style={menuStyles.sectionHeading}>{t("slot.menuConversationSection")}</Text>
               ) : null}
               {showForwardAction ? (
-                <Pressable
-                  accessibilityRole="button"
-                  style={menuRowStyle.row}
+                <MenuRow
+                  icon="Forward"
+                  label={forwardTitle}
+                  theme={theme}
                   onPress={() => {
                     setMenuOpen(false);
                     actions.onForward?.(side);
                   }}
-                >
-                  <Icon name="Forward" size={ACTION_ICON_SIZE} color={theme.colors.foregroundMuted} />
-                  <Text style={menuRowStyle.label}>{forwardTitle}</Text>
-                </Pressable>
+                />
               ) : null}
               {showSecondOpinionAction ? (
-                <Pressable
-                  accessibilityRole="button"
-                  style={menuRowStyle.row}
+                <MenuRow
+                  icon="Scale"
+                  label={t("secondOpinion.menuLabel")}
+                  theme={theme}
                   onPress={() => {
                     setMenuOpen(false);
                     actions.onSecondOpinion?.(side);
                   }}
-                >
-                  <Icon name="Scale" size={ACTION_ICON_SIZE} color={theme.colors.foregroundMuted} />
-                  <Text style={menuRowStyle.label}>{t("secondOpinion.menuLabel")}</Text>
-                </Pressable>
+                />
               ) : null}
               {showOpenNativeAction && navigation ? (
-                <Pressable
-                  accessibilityRole="button"
-                  style={menuRowStyle.row}
+                <MenuRow
+                  icon="SquareArrowOutUpRight"
+                  label={t("slot.openInPaseo")}
+                  theme={theme}
                   onPress={() => {
                     setMenuOpen(false);
                     navigation.openAgent({
@@ -712,90 +669,61 @@ export const ConversationSlot = memo(function ConversationSlot({
                       serverId: summary.effectiveHostId,
                     });
                   }}
-                >
-                  <Icon
-                    name="SquareArrowOutUpRight"
-                    size={ACTION_ICON_SIZE}
-                    color={theme.colors.foregroundMuted}
-                  />
-                  <Text style={menuRowStyle.label}>{t("slot.openInPaseo")}</Text>
-                </Pressable>
+                />
               ) : null}
               {showMenuSections ? (
-                <Text style={[menuRowStyle.sectionHeading, menuRowStyle.sectionSpacer]}>
+                <Text style={[menuStyles.sectionHeading, menuStyles.sectionSpacer]}>
                   {t("slot.menuPairSection")}
                 </Text>
               ) : null}
               {showBroadcastAction ? (
-                <Pressable
-                  accessibilityRole="button"
-                  style={menuRowStyle.row}
+                <MenuRow
+                  icon="Send"
+                  label={t("broadcast.menuLabel")}
+                  shortcut="broadcast"
+                  theme={theme}
                   onPress={() => {
                     setMenuOpen(false);
                     actions.onBroadcast?.();
                   }}
-                >
-                  <Icon name="Send" size={ACTION_ICON_SIZE} color={theme.colors.foregroundMuted} />
-                  <Text style={menuRowStyle.label}>{t("broadcast.menuLabel")}</Text>
-                  {hasShortcut ? <Shortcut action="broadcast" /> : null}
-                </Pressable>
+                />
               ) : null}
               {showPinPairAction ? (
-                <Pressable
-                  accessibilityRole="button"
-                  style={menuRowStyle.row}
+                <MenuRow
+                  icon={pairPinned ? "PinOff" : "Pin"}
+                  iconColor={pairPinned ? theme.colors.accent : undefined}
+                  label={pairPinned ? t("slot.unpinPair") : t("slot.pinPair")}
+                  theme={theme}
                   onPress={() => {
                     setMenuOpen(false);
                     actions.onTogglePinPair?.();
                   }}
-                >
-                  <Icon
-                    name={pairPinned ? "PinOff" : "Pin"}
-                    size={ACTION_ICON_SIZE}
-                    color={pairPinned ? theme.colors.accent : theme.colors.foregroundMuted}
-                  />
-                  <Text style={menuRowStyle.label}>
-                    {pairPinned ? t("slot.unpinPair") : t("slot.pinPair")}
-                  </Text>
-                </Pressable>
+                />
               ) : null}
               {showPairsAction ? (
-                <Pressable
-                  accessibilityRole="button"
-                  style={menuRowStyle.row}
+                <MenuRow
+                  icon="Bookmark"
+                  iconColor={hasPinnedPairs ? theme.colors.accent : undefined}
+                  label={hasPinnedPairs ? t("pairsModal.menuPinned") : t("pairsModal.menuRecent")}
+                  theme={theme}
                   onPress={() => {
                     setMenuOpen(false);
                     actions.onOpenPairs?.();
                   }}
-                >
-                  <Icon
-                    name="Bookmark"
-                    size={ACTION_ICON_SIZE}
-                    color={hasPinnedPairs ? theme.colors.accent : theme.colors.foregroundMuted}
-                  />
-                  <Text style={menuRowStyle.label}>
-                    {hasPinnedPairs ? t("pairsModal.menuPinned") : t("pairsModal.menuRecent")}
-                  </Text>
-                </Pressable>
+                />
               ) : null}
               {showSwapAction ? (
-                <Pressable
-                  accessibilityRole="button"
-                  style={menuRowStyle.row}
+                <MenuRow
+                  icon={orientation === "vertical" ? "ArrowUpDown" : "ArrowLeftRight"}
+                  label={swapMenuLabel}
+                  shortcut="swap"
+                  theme={theme}
                   onPress={() => {
                     setMenuOpen(false);
                     if (maximized) actions.onToggleMaximize(side);
                     actions.onSwap?.();
                   }}
-                >
-                  <Icon
-                    name={orientation === "vertical" ? "ArrowUpDown" : "ArrowLeftRight"}
-                    size={ACTION_ICON_SIZE}
-                    color={theme.colors.foregroundMuted}
-                  />
-                  <Text style={menuRowStyle.label}>{swapMenuLabel}</Text>
-                  {hasShortcut ? <Shortcut action="swap" /> : null}
-                </Pressable>
+                />
               ) : null}
             </View>
           </Modal.Content>
@@ -809,9 +737,9 @@ export const ConversationSlot = memo(function ConversationSlot({
             <Text style={styles.emptyText}>
               {t("slot.hostOfflineDetail", { host: summary.hostLabel })}
             </Text>
-            <PrimaryButton
-              title={t("slot.chooseAnother")}
-              styles={styles}
+            <ActionButton
+              label={t("slot.chooseAnother")}
+              theme={theme}
               onPress={() => actions.onPick(side)}
             />
           </View>
@@ -820,9 +748,9 @@ export const ConversationSlot = memo(function ConversationSlot({
             <Icon name="MessageSquareOff" size={24} color={theme.colors.foregroundMuted} />
             <Text style={styles.emptyTitle}>{t("slot.missingTitle")}</Text>
             <Text style={styles.emptyText}>{t("slot.missingDetail")}</Text>
-            <PrimaryButton
-              title={t("slot.chooseAnother")}
-              styles={styles}
+            <ActionButton
+              label={t("slot.chooseAnother")}
+              theme={theme}
               onPress={() => actions.onPick(side)}
             />
           </View>
@@ -842,9 +770,9 @@ export const ConversationSlot = memo(function ConversationSlot({
           <View style={styles.empty}>
             <Text style={styles.emptyText}>{t("slot.unsupported")}</Text>
             {navigation ? (
-              <PrimaryButton
-                title={t("slot.openInTab")}
-                styles={styles}
+              <ActionButton
+                label={t("slot.openInTab")}
+                theme={theme}
                 onPress={() =>
                   navigation.openAgent({
                     agentId: target.agentId,
@@ -936,13 +864,37 @@ export const PickerSlot = memo(function PickerSlot({
       fallbackHostId,
   );
   const toolbarOnOpenPairs =
-    canOpenPairsModal && hasSavedPairs && onOpenPairs && !hasInlinePairsBar
-      ? onOpenPairs
-      : undefined;
+    canOpenPairsModal && hasSavedPairs && onOpenPairs ? onOpenPairs : undefined;
+  const inlinePairsHeader = useMemo(
+    () =>
+      hasInlinePairsBar && onOpenPair && fallbackHostId ? (
+        <RecentPairsBar
+          pairs={recentPairs ?? []}
+          pinnedPairs={pinnedPairs ?? []}
+          fallbackHostId={fallbackHostId}
+          compact={layout.compact}
+          theme={theme}
+          onOpenPair={onOpenPair}
+          onTogglePin={onTogglePinPair}
+          onShowAll={toolbarOnOpenPairs}
+        />
+      ) : null,
+    [
+      hasInlinePairsBar,
+      onOpenPair,
+      fallbackHostId,
+      recentPairs,
+      pinnedPairs,
+      layout.compact,
+      theme,
+      onTogglePinPair,
+      toolbarOnOpenPairs,
+    ],
+  );
   return (
     <View style={styles.fill}>
       <View style={styles.header}>
-        <Icon name="ListTree" size={14} color={theme.colors.foregroundMuted} />
+        <Icon name="ListTree" size={LINE_ICON} color={theme.colors.foregroundMuted} />
         <View style={styles.heading}>
           <Text style={styles.title} numberOfLines={1}>
             {t("picker.title")}
@@ -953,7 +905,7 @@ export const PickerSlot = memo(function PickerSlot({
         </View>
         <View style={styles.actions}>
           {cancellable ? (
-            <IconButton icon="X" title={t("common.cancel")} theme={theme} styles={styles} onPress={onCancel} />
+            <IconButton icon="X" title={t("common.cancel")} theme={theme} onPress={onCancel} />
           ) : null}
           {layoutToggle ? (
             <>
@@ -962,24 +914,12 @@ export const PickerSlot = memo(function PickerSlot({
                 icon={layoutToggle.icon}
                 title={layoutToggle.title}
                 theme={theme}
-                styles={styles}
                 onPress={layoutToggle.onPress}
               />
             </>
           ) : null}
         </View>
       </View>
-      {hasInlinePairsBar && onOpenPair && fallbackHostId ? (
-        <RecentPairsBar
-          pairs={recentPairs ?? []}
-          pinnedPairs={pinnedPairs ?? []}
-          fallbackHostId={fallbackHostId}
-          compact={layout.compact}
-          theme={theme}
-          onOpenPair={onOpenPair}
-          onTogglePin={onTogglePinPair}
-        />
-      ) : null}
       <Suspense fallback={<SlotLoading theme={theme} styles={styles} />}>
         <ConversationPicker
           theme={theme}
@@ -988,6 +928,7 @@ export const PickerSlot = memo(function PickerSlot({
           defaultWorkspace={defaultWorkspace}
           fromOtherPane={Boolean(defaultWorkspace)}
           currentHostId={fallbackHostId}
+          listHeader={inlinePairsHeader}
           onOpenPairs={toolbarOnOpenPairs}
           hasPinnedPairs={hasPinnedPairs}
           onOpenNative={onOpenNative ? handleOpenNative : undefined}
@@ -1051,15 +992,7 @@ export function SideTabs({
           onSelect={onSelect}
         />
       ))}
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={stackTitle}
-        {...({ title: stackTitle } as object)}
-        style={styles.tabToggleButton}
-        onPress={onToggleStacked}
-      >
-        <Icon name="Rows2" size={ACTION_ICON_SIZE} color={theme.colors.foregroundMuted} />
-      </Pressable>
+      <IconButton icon="Rows2" title={stackTitle} theme={theme} onPress={onToggleStacked} />
     </View>
   );
 }
@@ -1096,17 +1029,21 @@ function SideTab({
       accessibilityRole="tab"
       accessibilityState={{ selected: active }}
       accessibilityLabel={`${sideCap}: ${label}${summary.status ? `, ${summary.status}` : ""}`}
-      style={active ? [styles.tab, styles.tabActive] : styles.tab}
+      style={styles.tab}
       onPress={() => onSelect(side)}
     >
-      {hostOffline ? (
-        <View style={[styles.dot, { backgroundColor: theme.colors.statusDanger }]} />
-      ) : summary.tone === "idle" ? null : (
-        <View style={[styles.dot, { backgroundColor: toneColor(theme, summary.tone) }]} />
+      {(press) => (
+        <View style={pressable(theme, styles.tabFace, active)(press)}>
+          {hostOffline ? (
+            <StatusDot color={theme.colors.statusDanger} />
+          ) : summary.tone === "idle" ? null : (
+            <StatusDot color={toneColor(theme, summary.tone)} />
+          )}
+          <Text style={active ? styles.tabTextActive : styles.tabText} numberOfLines={1}>
+            {label}
+          </Text>
+        </View>
       )}
-      <Text style={active ? styles.tabTextActive : styles.tabText} numberOfLines={1}>
-        {label}
-      </Text>
     </Pressable>
   );
 }

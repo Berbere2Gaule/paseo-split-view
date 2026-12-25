@@ -7,6 +7,7 @@ import {
   subscribeSidebarHostStyles,
   type SidebarHostStyle,
 } from "./bridge";
+import { veil } from "../shared/veil";
 import type { Translate } from "./i18n";
 import {
   computeConversationLabels,
@@ -21,7 +22,9 @@ export { fold };
 
 type Theme = PluginHostProps["theme"];
 
-export type Tone = "running" | "attention" | "error" | "idle";
+/** `reply`: the agent waits for an answer. `review`: it finished and nobody has looked yet. */
+export type Tone = "running" | "reply" | "review" | "error" | "idle";
+export type AlertTone = Exclude<Tone, "running" | "idle">;
 
 type StatusFields = Pick<PluginAgentSnapshot, "status" | "requiresAttention" | "attentionReason">;
 
@@ -292,17 +295,26 @@ export function readOnlyToggleTitle(t: Translate, mode: ComposerMode): string {
 export function toneOf(agent: StatusFields | null): Tone {
   if (!agent) return "idle";
   if (agent.status === "error" || agent.attentionReason === "error") return "error";
-  if (agent.requiresAttention && agent.attentionReason === "permission") return "attention";
+  if (agent.requiresAttention && agent.attentionReason === "permission") return "reply";
   if (agent.status === "running" || agent.status === "initializing") return "running";
-  if (agent.requiresAttention) return "attention";
+  if (agent.requiresAttention) return "review";
   return "idle";
 }
 
 export function toneColor(theme: Theme, tone: Tone): string {
   if (tone === "running") return theme.colors.accent;
-  if (tone === "attention") return theme.colors.statusWarning;
+  if (tone === "reply") return theme.colors.statusWarning;
+  if (tone === "review") return theme.colors.statusSuccess;
   if (tone === "error") return theme.colors.statusDanger;
-  return theme.colors.border;
+  // Lighter than the text around it, like Paseo's own dot, so the other statuses stand out.
+  return veil(theme.colors.foregroundMuted, 0.6, theme.colors.foregroundMuted);
+}
+
+const ALERTS_BY_URGENCY: readonly AlertTone[] = ["error", "reply", "review"];
+
+/** The tone to show when one dot stands for several conversations. */
+export function mostUrgentAlert(tones: readonly Tone[]): AlertTone | null {
+  return ALERTS_BY_URGENCY.find((alert) => tones.includes(alert)) ?? null;
 }
 
 export function statusText(agent: StatusFields | null, t: Translate): string | null {

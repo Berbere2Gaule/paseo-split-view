@@ -3,10 +3,10 @@ import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { useActionHandler, useActionScope, useAgent } from "@getpaseo/plugin/client";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Platform, Pressable, Text, View, type LayoutChangeEvent } from "react-native";
+import { Platform, Text, View, type LayoutChangeEvent } from "react-native";
 import { DEFAULT_RATIO } from "../shared/settings";
 import { BroadcastModal, type BroadcastRequest } from "./broadcast-modal";
-import { clampForSize, Divider, SeamControls, type SeamAction } from "./divider";
+import { clampForSize, Divider, DividerLine, SeamControls, type SeamAction } from "./divider";
 import { ForwardAnswerModal, type ForwardRequest } from "./forward-modal";
 import { useSplitTranslation } from "./i18n";
 import { NewSessionBanner } from "./new-session-banner";
@@ -75,13 +75,14 @@ import {
   type Side,
   type Slots,
 } from "./store";
+import { ActionButton, IconButton, LINE_ICON, textSize, TOUCH } from "./ui";
 
 export const SCREEN_ID = "split";
 export const SCOPE = "split";
 
 const hiddenStyle = { display: "none" } as const;
 const hasUseToast = typeof useToast === "function";
-const UNDO_TIMEOUT_MS = 6000;
+const UNDO_TIMEOUT_MS = 8000;
 const selectWorkspaceKey = (agent: PluginAgentSnapshot) => agent.workspace.key;
 const selectCompareTitle = (agent: PluginAgentSnapshot) => agent.title?.trim() || null;
 
@@ -156,7 +157,7 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
   }, [undoSnapshot]);
 
   const isVertical = orientation === "vertical";
-  const slotStyles = useSlotStyles(theme, compact);
+  const slotStyles = useSlotStyles(theme);
 
   const layoutStyles = useMemo(
     () => ({
@@ -180,79 +181,20 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
         minWidth: 0,
         minHeight: 0,
       },
-      undoOverlayBottom: {
-        position: "absolute" as const,
-        left: 16,
-        right: 16,
-        bottom: 16,
-        alignItems: "center" as const,
-        zIndex: 25,
-      },
-      undoOverlayBottomLeft: {
-        position: "absolute" as const,
-        left: 16,
-        right: 16,
-        bottom: 16,
-        alignItems: "flex-start" as const,
-        zIndex: 25,
-      },
-      undoOverlayBottomRight: {
-        position: "absolute" as const,
-        left: 16,
-        right: 16,
-        bottom: 16,
-        alignItems: "flex-end" as const,
-        zIndex: 25,
-      },
-      undoOverlayTop: {
-        position: "absolute" as const,
-        left: 12,
-        right: 12,
-        top: 52,
-        alignItems: "center" as const,
-        zIndex: 25,
-      },
-      undoOverlayTabs: {
-        position: "absolute" as const,
-        left: 12,
-        right: 12,
-        top: 96,
-        alignItems: "center" as const,
-        zIndex: 25,
-      },
-      undoPill: {
+      undoBar: {
         flexDirection: "row" as const,
         alignItems: "center" as const,
+        justifyContent: "center" as const,
         gap: 10,
-        paddingLeft: 12,
-        paddingRight: 8,
-        paddingVertical: 8,
-        borderRadius: 999,
-        borderWidth: 1,
+        paddingHorizontal: 12,
+        paddingVertical: TOUCH ? 2 : 6,
+        borderBottomWidth: 1,
         borderColor: theme.colors.border,
         backgroundColor: theme.colors.surface2,
-        shadowColor: "#000",
-        shadowOpacity: 0.16,
-        shadowRadius: 8,
-        shadowOffset: { width: 0, height: 2 },
-        elevation: 4,
       },
       undoLabel: {
         color: theme.colors.foreground,
-        fontSize: theme.fontSize?.sm ?? 13,
-      },
-      undoAction: {
-        paddingHorizontal: 10,
-        paddingVertical: 4,
-        borderRadius: 999,
-        backgroundColor: theme.colors.accent,
-      },
-      undoActionText: {
-        color: theme.colors.accentForeground,
-        fontSize: theme.fontSize?.sm ?? 12,
-      },
-      undoDismiss: {
-        padding: 4,
+        fontSize: textSize(theme),
       },
     }),
     [theme],
@@ -514,7 +456,14 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
       onForward: (side) => setForwardFrom(side),
       onSecondOpinion: (side) => {
         const source = slotsRef.current[side];
-        if (source) setOpinionRequest({ source, toSide: other(side) });
+        const toSide = other(side);
+        if (source) {
+          setOpinionRequest({
+            source,
+            toSide,
+            replacing: slotsRef.current[toSide],
+          });
+        }
       },
       onBroadcast: openBroadcast,
       onTogglePinPair: handleTogglePinCurrentPair,
@@ -665,49 +614,12 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
     compareSession === null;
   const tabs = compact && !isVertical;
 
-  const leftShowsPicker =
-    picking === "left" || compareSession?.pickSide === "left" || displayedSlots.left === null;
-  const rightShowsPicker =
-    picking === "right" || compareSession?.pickSide === "right" || displayedSlots.right === null;
-
-  const undoOverlayStyle = bothEmpty
-    ? layoutStyles.undoOverlayBottom
-    : tabs
-      ? (activeSide === "left" ? leftShowsPicker : rightShowsPicker)
-        ? layoutStyles.undoOverlayBottom
-        : layoutStyles.undoOverlayTabs
-      : !isVertical
-        ? rightShowsPicker && !leftShowsPicker
-          ? layoutStyles.undoOverlayBottomRight
-          : leftShowsPicker && !rightShowsPicker
-            ? layoutStyles.undoOverlayBottomLeft
-            : layoutStyles.undoOverlayTop
-        : rightShowsPicker && !leftShowsPicker
-          ? layoutStyles.undoOverlayBottom
-          : layoutStyles.undoOverlayTop;
-
   const undoBanner = undoSnapshot ? (
-    <View style={undoOverlayStyle} pointerEvents="box-none">
-      <View style={layoutStyles.undoPill}>
-        <Icon name="Undo2" size={14} color={theme.colors.foregroundMuted} />
-        <Text style={layoutStyles.undoLabel}>{t("undo.message")}</Text>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={t("undo.action")}
-          style={layoutStyles.undoAction}
-          onPress={handleUndo}
-        >
-          <Text style={layoutStyles.undoActionText}>{t("undo.action")}</Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={t("common.close")}
-          style={layoutStyles.undoDismiss}
-          onPress={dismissUndo}
-        >
-          <Icon name="X" size={13} color={theme.colors.foregroundMuted} />
-        </Pressable>
-      </View>
+    <View style={layoutStyles.undoBar}>
+      <Icon name="Undo2" size={LINE_ICON} color={theme.colors.foregroundMuted} />
+      <Text style={layoutStyles.undoLabel}>{t("undo.message")}</Text>
+      <ActionButton small label={t("undo.action")} theme={theme} onPress={handleUndo} />
+      <IconButton icon="X" title={t("common.close")} theme={theme} onPress={dismissUndo} />
     </View>
   ) : null;
 
@@ -813,11 +725,12 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
     />
   ) : null;
 
-  // The banner sits above the measured body, so it pushes the panes down without skewing the
-  // divider. All three layouts share this frame to keep LayoutPersistence mounted.
+  // The banners sit above the measured body, so they push the panes down without skewing the
+  // divider or covering search bars / composers. All layouts share this frame to keep LayoutPersistence mounted.
   const frame = (children: ReactNode) => (
     <View style={layoutStyles.root}>
       {newSessionBanner}
+      {undoBanner}
       <View style={layoutStyles.body} onLayout={onLayout}>
         <LayoutPersistence />
         {children}
@@ -843,8 +756,11 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
             fallbackHostId={host.id}
             recentPairs={recentPairs}
             pinnedPairs={pinnedPairs}
+            hasSavedPairs={hasSavedPairs}
+            hasPinnedPairs={hasPinnedPairs}
             onOpenPair={handleOpenPair}
             onTogglePinPair={handleTogglePinPair}
+            onOpenPairs={openPairsModal}
             onOpenNative={handleOpenNative}
             styles={slotStyles}
             theme={theme}
@@ -853,7 +769,17 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
             onPick={pickTarget}
           />
         </View>
-        {undoBanner}
+        <PairsModal
+          open={pairsModalOpen}
+          onOpenChange={setPairsModalOpen}
+          recentPairs={recentPairs}
+          pinnedPairs={pinnedPairs}
+          fallbackHostId={host.id}
+          compact={compact}
+          theme={theme}
+          onOpenPair={handleOpenPair}
+          onTogglePin={handleTogglePinPair}
+        />
       </>,
     );
   }
@@ -938,9 +864,16 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
       >
         {renderPane(flipped ? "right" : "left")}
         {solo === null ? (
-          <Divider ratio={ratio} size={axisSize} orientation={orientation} theme={theme} />
+          isVertical ? (
+            <Divider ratio={ratio} size={axisSize} orientation="vertical" theme={theme} />
+          ) : (
+            <DividerLine theme={theme} />
+          )
         ) : null}
         {renderPane(flipped ? "left" : "right")}
+        {showSeam && !isVertical ? (
+          <Divider ratio={ratio} size={size.width} orientation="horizontal" overlay theme={theme} />
+        ) : null}
         {showSeam ? (
           <SeamControls
             ratio={ratio}
@@ -987,7 +920,6 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
         onOpenPair={handleOpenPair}
         onTogglePin={handleTogglePinPair}
       />
-      {undoBanner}
     </>,
   );
 }

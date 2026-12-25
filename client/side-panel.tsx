@@ -6,7 +6,7 @@ import type {
 import { useTabState, useWorkspace, useWorkspaceLayout } from "@getpaseo/plugin/client";
 import { AgentChat, Icon } from "@getpaseo/plugin/client/ui";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Text, View } from "react-native";
 import { z } from "zod";
 import { COMPOSER_MODE_VALUES, DEFAULT_COMPOSER_MODE } from "../shared/settings";
 import { useSplitTranslation } from "./i18n";
@@ -25,6 +25,7 @@ import {
   useMissingSettled,
 } from "./status";
 import { composerPropFor, nextComposerMode, setCompactViewport } from "./store";
+import { ActionButton, IconButton, LINE_ICON, StatusDot, textSize, titleSize, TOUCH } from "./ui";
 
 export const SIDE_PANEL_ID = "conversation";
 const AGENT_PANEL = "paseo/agent";
@@ -159,19 +160,16 @@ export function ConversationPanel({
       bar: {
         flexDirection: "row" as const,
         alignItems: "center" as const,
-        gap: 8,
-        paddingHorizontal: 10,
-        paddingVertical: 5,
+        gap: TOUCH ? 4 : 8,
+        paddingLeft: 10,
+        paddingRight: 6,
+        paddingVertical: TOUCH ? 0 : 3,
         borderBottomWidth: 1,
         borderColor: theme.colors.border,
         backgroundColor: theme.colors.surface1,
       },
-      dot: { width: 8, height: 8, borderRadius: 4 },
-      barText: { flex: 1, minWidth: 0, color: theme.colors.foregroundMuted, fontSize: theme.fontSize?.sm ?? 12 },
-      link: { flexDirection: "row" as const, alignItems: "center" as const, gap: 4, padding: 4 },
-      linkText: { color: theme.colors.foreground, fontSize: theme.fontSize?.sm ?? 12 },
-      linkTextActive: { color: theme.colors.accent, fontSize: theme.fontSize?.sm ?? 12 },
-      error: { color: theme.colors.statusDanger, fontSize: theme.fontSize?.sm ?? 12, padding: 12 },
+      barText: { flex: 1, minWidth: 0, color: theme.colors.foregroundMuted, fontSize: textSize(theme) },
+      error: { color: theme.colors.statusDanger, fontSize: textSize(theme), padding: 12 },
       empty: {
         flex: 1,
         minWidth: 0,
@@ -181,22 +179,11 @@ export function ConversationPanel({
         gap: 8,
         padding: 20,
       },
-      emptyTitle: { color: theme.colors.foreground, fontSize: theme.fontSize?.base ?? 14 },
+      emptyTitle: { color: theme.colors.foreground, fontSize: titleSize(theme) },
       emptyText: {
         color: theme.colors.foregroundMuted,
-        fontSize: theme.fontSize?.sm ?? 13,
+        fontSize: textSize(theme),
         textAlign: "center" as const,
-      },
-      primaryButton: {
-        marginTop: 4,
-        paddingHorizontal: 14,
-        paddingVertical: 9,
-        borderRadius: 8,
-        backgroundColor: theme.colors.accent,
-      },
-      primaryButtonText: {
-        color: theme.colors.accentForeground,
-        fontSize: theme.fontSize?.sm ?? 13,
       },
       fill: { flex: 1, minWidth: 0, minHeight: 0 },
     }),
@@ -229,18 +216,16 @@ export function ConversationPanel({
       <View style={styles.root}>
         {picking && agentId ? (
           <View style={styles.bar}>
-            <Icon name="ListTree" size={13} color={theme.colors.foregroundMuted} />
+            <Icon name="ListTree" size={LINE_ICON} color={theme.colors.foregroundMuted} />
             <Text style={styles.barText} numberOfLines={1}>
               {t("panel.switchConversation")}
             </Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={t("common.cancel")}
-              style={styles.link}
+            <IconButton
+              icon="X"
+              title={t("common.cancel")}
+              theme={theme}
               onPress={() => setPicking(false)}
-            >
-              <Icon name="X" size={13} color={theme.colors.foregroundMuted} />
-            </Pressable>
+            />
           </View>
         ) : null}
         {error ? <Text style={styles.error}>{t("panel.openError", { error })}</Text> : null}
@@ -264,52 +249,51 @@ export function ConversationPanel({
     <View style={styles.root}>
       <View style={styles.bar}>
         {hostOffline ? (
-          <View style={[styles.dot, { backgroundColor: theme.colors.statusDanger }]} />
+          <StatusDot color={theme.colors.statusDanger} />
         ) : tone === "idle" ? null : (
-          <View style={[styles.dot, { backgroundColor: toneColor(theme, tone) }]} />
+          <StatusDot color={toneColor(theme, tone)} />
         )}
         <Text style={styles.barText} numberOfLines={1}>
           {barLabel}
         </Text>
         {typeof AgentChat === "function" && !hostOffline && !missingSettled ? (
-          <Pressable
-            accessibilityRole="switch"
-            accessibilityState={{ checked: watchMode }}
-            accessibilityLabel={readOnlyToggleTitle(t, composerMode)}
-            {...({ title: readOnlyToggleTitle(t, composerMode) } as object)}
-            style={styles.link}
+          <IconButton
+            icon="Eye"
+            title={readOnlyToggleTitle(t, composerMode)}
+            role="switch"
+            state={{ checked: watchMode }}
+            selected={watchMode}
+            color={watchMode ? theme.colors.accent : undefined}
+            label={
+              watchMode && !layout.compact
+                ? { text: t("slot.readOnly"), color: theme.colors.accent }
+                : null
+            }
+            theme={theme}
             onPress={() => setPanelState({ composerMode: nextComposerMode(composerMode) })}
-          >
-            <Icon
-              name="Eye"
-              size={13}
-              color={watchMode ? theme.colors.accent : theme.colors.foregroundMuted}
-            />
-            {watchMode && !layout.compact ? (
-              <Text style={styles.linkTextActive}>{t("slot.readOnly")}</Text>
-            ) : null}
-          </Pressable>
+          />
         ) : null}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={t("panel.switchConversation")}
-          {...({ title: t("panel.switchConversation") } as object)}
-          style={styles.link}
+        <IconButton
+          icon="ListTree"
+          title={t("panel.switchConversation")}
+          label={
+            layout.compact ? null : { text: t("panel.switchShort"), color: theme.colors.foreground }
+          }
+          theme={theme}
           onPress={() => setPicking(true)}
-        >
-          <Icon name="ListTree" size={13} color={theme.colors.foregroundMuted} />
-          {layout.compact ? null : <Text style={styles.linkText}>{t("panel.switchShort")}</Text>}
-        </Pressable>
+        />
         {navigation && agent && !hostOffline ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={t("slot.openInWorkspace")}
-            style={styles.link}
+          <IconButton
+            icon="SquareArrowOutUpRight"
+            title={t("slot.openInWorkspace")}
+            label={
+              layout.compact
+                ? null
+                : { text: t("panel.openInWorkspaceShort"), color: theme.colors.foreground }
+            }
+            theme={theme}
             onPress={() => navigation.openAgent({ agentId, serverId: effectiveHostId })}
-          >
-            <Icon name="SquareArrowOutUpRight" size={13} color={theme.colors.foreground} />
-            {layout.compact ? null : <Text style={styles.linkText}>{t("panel.openInWorkspaceShort")}</Text>}
-          </Pressable>
+          />
         ) : null}
       </View>
       <View style={styles.fill}>
@@ -318,26 +302,22 @@ export function ConversationPanel({
             <Icon name="WifiOff" size={24} color={theme.colors.foregroundMuted} />
             <Text style={styles.emptyTitle}>{t("slot.hostOfflineTitle")}</Text>
             <Text style={styles.emptyText}>{t("slot.hostOfflineDetail", { host: hostLabel })}</Text>
-            <Pressable
-              accessibilityRole="button"
-              style={styles.primaryButton}
+            <ActionButton
+              label={t("slot.chooseAnother")}
+              theme={theme}
               onPress={() => setPicking(true)}
-            >
-              <Text style={styles.primaryButtonText}>{t("slot.chooseAnother")}</Text>
-            </Pressable>
+            />
           </View>
         ) : missingSettled ? (
           <View style={styles.empty}>
             <Icon name="MessageSquareOff" size={24} color={theme.colors.foregroundMuted} />
             <Text style={styles.emptyTitle}>{t("slot.missingTitle")}</Text>
             <Text style={styles.emptyText}>{t("slot.missingDetail")}</Text>
-            <Pressable
-              accessibilityRole="button"
-              style={styles.primaryButton}
+            <ActionButton
+              label={t("slot.chooseAnother")}
+              theme={theme}
               onPress={() => setPicking(true)}
-            >
-              <Text style={styles.primaryButtonText}>{t("slot.chooseAnother")}</Text>
-            </Pressable>
+            />
           </View>
         ) : typeof AgentChat === "function" ? (
           <Suspense fallback={<View style={styles.fill} />}>

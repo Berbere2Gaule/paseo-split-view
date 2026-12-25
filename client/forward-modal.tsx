@@ -1,22 +1,18 @@
 import type { PluginHostProps } from "@getpaseo/plugin/client";
 import { useAgent, useComposers, usePaseo, useWorkspace } from "@getpaseo/plugin/client";
-import {
-  copyText,
-  Icon,
-  Modal,
-  TextInput as HostTextInput,
-  useToast,
-} from "@getpaseo/plugin/client/ui";
+import { copyText, Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
-  Pressable,
+  Platform,
   Text,
-  TextInput as NativeTextInput,
   View,
+  type NativeSyntheticEvent,
+  type TextInputKeyPressEventData,
 } from "react-native";
 import type { Translate } from "./i18n";
 import { fetchLastReply } from "./last-reply";
+import { Pill } from "./picker-controls";
 import {
   formatConversationLabels,
   isHostOffline,
@@ -34,13 +30,13 @@ import {
   type Side,
   type SplitOrientation,
 } from "./store";
+import { ActionButton, LINE_ICON, MessageEditor, textSize, titleSize } from "./ui";
 
 type Theme = PluginHostProps["theme"];
 
 const hasModal = typeof Modal === "function";
 const hasCopyText = typeof copyText === "function";
 const hasUseToast = typeof useToast === "function";
-const Input = HostTextInput ?? NativeTextInput;
 
 export const canForwardAnswer = hasModal;
 
@@ -164,11 +160,11 @@ function ForwardAnswerModalBody({
       },
       destLabel: {
         color: theme.colors.foreground,
-        fontSize: theme.fontSize?.sm ?? 13,
+        fontSize: titleSize(theme),
       },
       destMeta: {
         color: theme.colors.foregroundMuted,
-        fontSize: Math.max(11, (theme.fontSize?.sm ?? 12) - 1),
+        fontSize: textSize(theme),
       },
       statusRow: {
         flexDirection: "row" as const,
@@ -178,7 +174,7 @@ function ForwardAnswerModalBody({
       },
       muted: {
         color: theme.colors.foregroundMuted,
-        fontSize: theme.fontSize?.sm ?? 13,
+        fontSize: textSize(theme),
         flexShrink: 1,
       },
       presetRow: {
@@ -187,48 +183,15 @@ function ForwardAnswerModalBody({
         gap: 6,
         marginBottom: 8,
       },
-      presetChip: {
-        paddingHorizontal: 9,
-        paddingVertical: 4,
-        borderRadius: 999,
-        borderWidth: 1,
-        borderColor: theme.colors.border,
-        backgroundColor: theme.colors.surface1,
-      },
-      presetChipActive: {
-        borderColor: theme.colors.accent,
-        backgroundColor: theme.colors.surface2,
-      },
-      presetText: {
-        color: theme.colors.foregroundMuted,
-        fontSize: Math.max(11, (theme.fontSize?.sm ?? 12) - 1),
-      },
-      presetTextActive: {
-        color: theme.colors.accent,
-        fontSize: Math.max(11, (theme.fontSize?.sm ?? 12) - 1),
-      },
-      editor: {
-        minHeight: compact ? 84 : 130,
-        maxHeight: compact ? 140 : 260,
-        paddingHorizontal: 10,
-        paddingVertical: 9,
-        borderRadius: 8,
-        borderWidth: 1,
-        borderColor: theme.colors.border,
-        backgroundColor: theme.colors.surface1,
-        color: theme.colors.foreground,
-        fontSize: theme.fontSize?.sm ?? 13,
-        textAlignVertical: "top" as const,
-        marginBottom: 10,
-      },
+      editor: { marginBottom: 10 },
       hint: {
         color: theme.colors.foregroundMuted,
-        fontSize: Math.max(11, (theme.fontSize?.sm ?? 12) - 1),
+        fontSize: textSize(theme),
         marginBottom: 10,
       },
       error: {
         color: theme.colors.statusDanger,
-        fontSize: theme.fontSize?.sm ?? 12,
+        fontSize: textSize(theme),
         marginBottom: 10,
       },
       actions: {
@@ -236,45 +199,8 @@ function ForwardAnswerModalBody({
         flexWrap: "wrap" as const,
         gap: 8,
       },
-      primaryBtn: {
-        flexGrow: 1,
-        flexDirection: "row" as const,
-        alignItems: "center" as const,
-        justifyContent: "center" as const,
-        gap: 6,
-        paddingVertical: 9,
-        paddingHorizontal: 12,
-        borderRadius: 8,
-        backgroundColor: theme.colors.accent,
-      },
-      primaryBtnText: {
-        color: theme.colors.accentForeground,
-        fontSize: theme.fontSize?.sm ?? 13,
-        flexShrink: 1,
-        textAlign: "center" as const,
-      },
-      secondaryBtn: {
-        flexGrow: 1,
-        flexDirection: "row" as const,
-        alignItems: "center" as const,
-        justifyContent: "center" as const,
-        gap: 6,
-        paddingVertical: 9,
-        paddingHorizontal: 12,
-        borderRadius: 8,
-        borderWidth: 1,
-        borderColor: theme.colors.border,
-        backgroundColor: theme.colors.surface1,
-      },
-      secondaryBtnText: {
-        color: theme.colors.foreground,
-        fontSize: theme.fontSize?.sm ?? 13,
-        flexShrink: 1,
-        textAlign: "center" as const,
-      },
-      disabled: { opacity: 0.5 },
     }),
-    [theme, compact],
+    [theme],
   );
 
   useEffect(() => {
@@ -360,10 +286,23 @@ function ForwardAnswerModalBody({
   const canInsertDraft = Boolean(targetComposer && !targetOffline);
   const canSendQueued = Boolean(targetRef && !targetOffline);
 
+  const handleKeyPress = useCallback(
+    (event: NativeSyntheticEvent<TextInputKeyPressEventData>) => {
+      if (Platform.OS !== "web" || !canAct) return;
+      const native = event.nativeEvent as { key?: string; metaKey?: boolean; ctrlKey?: boolean };
+      if (native.key === "Enter" && (native.metaKey || native.ctrlKey)) {
+        (event as { preventDefault?: () => void }).preventDefault?.();
+        if (canInsertDraft) handleInsertDraft();
+        else if (canSendQueued) void handleSendQueued();
+      }
+    },
+    [canAct, canInsertDraft, canSendQueued, handleInsertDraft, handleSendQueued],
+  );
+
   return (
     <Modal.Content>
       <View style={styles.destRow}>
-        <Icon name="Forward" size={14} color={theme.colors.foregroundMuted} />
+        <Icon name="Forward" size={LINE_ICON} color={theme.colors.foregroundMuted} />
         <View style={styles.destBody}>
           <Text style={styles.destLabel} numberOfLines={1} ellipsizeMode="middle">
             {destDirection} · {targetLabels.primary}
@@ -385,33 +324,33 @@ function ForwardAnswerModalBody({
         <Text style={styles.muted}>{loadError}</Text>
       ) : (
         <>
-          <View style={styles.presetRow}>
+          <View role="radiogroup" style={styles.presetRow}>
             {presets.map((preset) => {
               const active = activePreset === preset.id;
               return (
-                <Pressable
+                <Pill
                   key={preset.id}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active }}
-                  style={[styles.presetChip, active ? styles.presetChipActive : null]}
+                  role="radio"
+                  label={preset.label}
+                  active={active}
+                  theme={theme}
                   onPress={() => handleTogglePreset(preset.id)}
-                >
-                  <Text style={active ? styles.presetTextActive : styles.presetText}>
-                    {preset.label}
-                  </Text>
-                </Pressable>
+                />
               );
             })}
           </View>
-          <Input
-            value={text}
-            onChangeText={setText}
-            multiline
-            placeholder={t("forward.previewPlaceholder")}
-            placeholderTextColor={theme.colors.foregroundMuted}
-            accessibilityLabel={t("forward.previewLabel")}
-            style={styles.editor}
-          />
+          <View style={styles.editor}>
+            <MessageEditor
+              value={text}
+              onChangeText={setText}
+              onKeyPress={handleKeyPress}
+              placeholder={t("forward.previewPlaceholder")}
+              accessibilityLabel={t("forward.previewLabel")}
+              minHeight={compact ? 84 : 130}
+              maxHeight={compact ? 140 : 260}
+              theme={theme}
+            />
+          </View>
 
           {!canInsertDraft && !targetOffline && !sameHostAsPlugin ? (
             <Text style={styles.hint}>{t("forward.remoteHostHint")}</Text>
@@ -423,74 +362,39 @@ function ForwardAnswerModalBody({
 
           <View style={styles.actions}>
             {canInsertDraft ? (
-              <Pressable
-                accessibilityRole="button"
+              <ActionButton
+                grow
+                icon="PenLine"
+                label={t("forward.insertDraft")}
                 disabled={!canAct}
-                style={[styles.primaryBtn, !canAct ? styles.disabled : null]}
+                theme={theme}
                 onPress={handleInsertDraft}
-              >
-                <Icon name="PenLine" size={14} color={theme.colors.accentForeground} />
-                <Text style={styles.primaryBtnText}>{t("forward.insertDraft")}</Text>
-              </Pressable>
+              />
             ) : null}
 
             {canSendQueued ? (
-              <Pressable
-                accessibilityRole="button"
+              <ActionButton
+                grow
+                variant={canInsertDraft ? "secondary" : "primary"}
+                icon="Send"
+                label={sending ? t("forward.sending") : t("forward.sendQueued")}
+                busy={sending}
                 disabled={!canAct}
-                style={[
-                  !canInsertDraft ? styles.primaryBtn : styles.secondaryBtn,
-                  !canAct ? styles.disabled : null,
-                ]}
+                theme={theme}
                 onPress={() => void handleSendQueued()}
-              >
-                {sending ? (
-                  <ActivityIndicator
-                    size="small"
-                    color={!canInsertDraft ? theme.colors.accentForeground : theme.colors.foreground}
-                  />
-                ) : (
-                  <Icon
-                    name="Send"
-                    size={14}
-                    color={!canInsertDraft ? theme.colors.accentForeground : theme.colors.foreground}
-                  />
-                )}
-                <Text style={!canInsertDraft ? styles.primaryBtnText : styles.secondaryBtnText}>
-                  {sending ? t("forward.sending") : t("forward.sendQueued")}
-                </Text>
-              </Pressable>
+              />
             ) : null}
 
             {hasCopyText ? (
-              <Pressable
-                accessibilityRole="button"
+              <ActionButton
+                grow
+                variant={canInsertDraft || canSendQueued ? "secondary" : "primary"}
+                icon="Copy"
+                label={t("forward.copy")}
                 disabled={!canAct}
-                style={[
-                  !canInsertDraft && !canSendQueued ? styles.primaryBtn : styles.secondaryBtn,
-                  !canAct ? styles.disabled : null,
-                ]}
+                theme={theme}
                 onPress={() => void handleCopy()}
-              >
-                <Icon
-                  name="Copy"
-                  size={14}
-                  color={
-                    !canInsertDraft && !canSendQueued
-                      ? theme.colors.accentForeground
-                      : theme.colors.foreground
-                  }
-                />
-                <Text
-                  style={
-                    !canInsertDraft && !canSendQueued
-                      ? styles.primaryBtnText
-                      : styles.secondaryBtnText
-                  }
-                >
-                  {t("forward.copy")}
-                </Text>
-              </Pressable>
+              />
             ) : null}
           </View>
         </>

@@ -1,16 +1,18 @@
 import type { PluginHostProps } from "@getpaseo/plugin/client";
 import { getPaseoClient, usePaseo } from "@getpaseo/plugin/client";
 import { Icon, ProviderIcon } from "@getpaseo/plugin/client/ui";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import { createFormStyles } from "./form-styles";
 import type { Translate } from "./i18n";
+import { Pill } from "./picker-controls";
 import {
   resolveSelectableProviders,
   type ProviderChoice,
   type ResolvedModel,
   type ResolvedProvider,
 } from "./store";
+import { ActionButton, LINE_ICON, pressable } from "./ui";
 
 type Theme = PluginHostProps["theme"];
 
@@ -29,52 +31,6 @@ const modelsOf = (provider: ResolvedProvider): readonly ResolvedModel[] => [
   ...provider.primaryModels,
   ...provider.extraModels,
 ];
-
-function ChoicePill({
-  label,
-  active,
-  icon,
-  theme,
-  onPress,
-}: {
-  label: string;
-  active: boolean;
-  icon?: ReactNode;
-  theme: Theme;
-  onPress(): void;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ selected: active }}
-      accessibilityLabel={label}
-      onPress={onPress}
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 6,
-        paddingHorizontal: 11,
-        paddingVertical: 6,
-        borderRadius: 999,
-        borderWidth: 1,
-        borderColor: active ? theme.colors.accent : theme.colors.border,
-        backgroundColor: active ? theme.colors.surface2 : theme.colors.surface0,
-        maxWidth: "100%",
-      }}
-    >
-      {icon ?? null}
-      <Text
-        style={{
-          color: active ? theme.colors.foreground : theme.colors.foregroundMuted,
-          fontSize: theme.fontSize?.sm ?? 13,
-          flexShrink: 1,
-        }}
-      >
-        {label}
-      </Text>
-    </Pressable>
-  );
-}
 
 /**
  * Loads the providers ready for a folder and tracks the chosen provider and model.
@@ -279,11 +235,12 @@ export function ProviderModelFields({
         ) : providers.length === 0 ? (
           <Text style={styles.muted}>{loadError ?? t("create.noProviders")}</Text>
         ) : (
-          <View style={styles.pills}>
+          <View role="radiogroup" aria-label={t("create.provider")} style={styles.pills}>
             {providers.map((provider) => {
               const active = selectedProvider?.id === provider.id;
               return (
-                <ChoicePill
+                <Pill
+                  role="radio"
                   key={provider.id}
                   label={provider.label}
                   active={active}
@@ -292,7 +249,7 @@ export function ProviderModelFields({
                       <ProviderIcon
                         provider={provider.id}
                         hostId={hostId ?? undefined}
-                        size={14}
+                        size={LINE_ICON}
                         color={active ? theme.colors.foreground : theme.colors.foregroundMuted}
                       />
                     ) : undefined
@@ -310,30 +267,28 @@ export function ProviderModelFields({
         <View style={styles.group}>
           <Text style={styles.fieldLabel}>{t("create.model")}</Text>
           <View style={styles.workspaceCard}>
-            <Icon name="Sparkles" size={15} color={theme.colors.foregroundMuted} />
+            <Icon name="Sparkles" size={LINE_ICON} color={theme.colors.foregroundMuted} />
             <View style={styles.workspaceBody}>
               <Text style={styles.workspaceTitle} numberOfLines={1}>
                 {selectedModelLabel}
               </Text>
             </View>
             {modelsOf(selectedProvider).length > 1 ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={pickingModel ? t("common.close") : t("create.changeModel")}
-                style={styles.changeBtn}
+              <ActionButton
+                small
+                variant="secondary"
+                label={pickingModel ? t("common.close") : t("create.changeModel")}
+                theme={theme}
                 onPress={() => state.setPickingModel((open) => !open)}
-              >
-                <Text style={styles.changeBtnText}>
-                  {pickingModel ? t("common.close") : t("create.changeModel")}
-                </Text>
-              </Pressable>
+              />
             ) : null}
           </View>
           {pickingModel ? (
             <View style={{ marginTop: 8 }}>
-              <View style={styles.pills}>
+              <View role="radiogroup" aria-label={t("create.model")} style={styles.pills}>
                 {displayedModels.map((model) => (
-                  <ChoicePill
+                  <Pill
+                    role="radio"
                     key={model.id}
                     label={model.label}
                     active={selectedModelId === model.id}
@@ -345,7 +300,7 @@ export function ProviderModelFields({
               {selectedProvider.extraModels.length > 0 ? (
                 <Pressable
                   accessibilityRole="button"
-                  style={styles.moreBtn}
+                  style={pressable(theme, styles.moreBtn)}
                   onPress={() => state.setShowAllModels((value) => !value)}
                 >
                   <Text style={styles.moreBtnText}>

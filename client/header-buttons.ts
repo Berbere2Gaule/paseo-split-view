@@ -1,18 +1,21 @@
 import type {
-  PluginButtonMenuEntry,
+  PluginButtonBehavior,
   PluginButtonRegistration,
   PluginClientContext,
   PluginText,
 } from "@getpaseo/plugin/client";
 import { Platform } from "react-native";
 import { messages } from "./i18n";
-import { PLACEMENT_UI } from "./placement";
 import { openBeside, SIDE_PANEL_ID } from "./side-panel";
-import { isCompactViewport, type AgentTarget, type Placement } from "./store";
+import {
+  isCompactViewport,
+  subscribeCompactViewport,
+  type AgentTarget,
+  type Placement,
+} from "./store";
 
 export interface HeaderButtonsHandlers {
   compare(target: AgentTarget): void;
-  send(target: AgentTarget, placement: Placement): void;
   pickFor(placement: Placement): void;
 }
 
@@ -69,49 +72,31 @@ export function registerHeaderButtons(client: PluginClientContext, handlers: Hea
     hostIds.delete(workspaceId);
   };
 
-  const ensure = (workspaceId: string, hostId?: string) => {
-    if (disposed || !workspaceId) return;
-    if (hostId) hostIds.set(workspaceId, hostId);
-    if (buttons.has(workspaceId)) return;
-    const current = () =>
-      focusedTarget(client, workspaceId, hostIds.get(workspaceId) ?? defaultHostId ?? undefined);
-    const place = (placement: Placement) => () => {
-      const target = current();
-      if (target) handlers.send(target, placement);
-      else handlers.pickFor(placement);
-    };
+  const buildBehavior = (workspaceId: string): PluginButtonBehavior<PluginText> => {
     const compare = () => {
-      const target = current();
+      const target = focusedTarget(
+        client,
+        workspaceId,
+        hostIds.get(workspaceId) ?? defaultHostId ?? undefined,
+      );
       if (target) handlers.compare(target);
       else handlers.pickFor("left");
     };
-    const sendItem = (placement: Placement): PluginButtonMenuEntry<PluginText> => ({
-      kind: "item",
-      id: placement,
-      title: messages.message(PLACEMENT_UI[placement].menu),
-      icon: PLACEMENT_UI[placement].icon,
-      behavior: { kind: "action", onPress: place(placement) },
-    });
 
-    // "Compare with…" first, then the four explicit placements. Desktop/web adds the native pane.
-    const items: PluginButtonMenuEntry<PluginText>[] = [
-      {
-        kind: "item",
-        id: "compare",
-        title: messages.message("menu.compareWith"),
-        icon: "Columns2",
-        behavior: { kind: "action", onPress: compare },
-      },
-      { kind: "separator", id: "compare-divider" },
-      sendItem("left"),
-      sendItem("right"),
-      { kind: "separator", id: "stacked-divider" },
-      sendItem("top"),
-      sendItem("bottom"),
-    ];
-    if (isWebRuntime && !isCompactViewport()) {
-      items.push(
-        { kind: "separator", id: "pane-divider" },
+    if (!isWebRuntime || isCompactViewport()) {
+      return { kind: "action", onPress: compare };
+    }
+
+    return {
+      kind: "menu",
+      items: [
+        {
+          kind: "item",
+          id: "compare",
+          title: messages.message("menu.compareWith"),
+          icon: "Columns2",
+          behavior: { kind: "action", onPress: compare },
+        },
         {
           kind: "item",
           id: "beside",
@@ -120,18 +105,27 @@ export function registerHeaderButtons(client: PluginClientContext, handlers: Hea
           behavior: {
             kind: "action",
             onPress: () => {
-              if (isCompactViewport()) {
-                compare();
-                return;
-              }
-              if (!openBeside(client.workspaceLayout(workspaceId))) {
+              if (isCompactViewport() || !openBeside(client.workspaceLayout(workspaceId))) {
                 compare();
               }
             },
           },
         },
-      );
+      ],
+    };
+  };
+
+  const refreshButtons = () => {
+    if (disposed) return;
+    for (const [workspaceId, button] of buttons.entries()) {
+      button.update({ behavior: buildBehavior(workspaceId) });
     }
+  };
+
+  const ensure = (workspaceId: string, hostId?: string) => {
+    if (disposed || !workspaceId) return;
+    if (hostId) hostIds.set(workspaceId, hostId);
+    if (buttons.has(workspaceId)) return;
 
     buttons.set(
       workspaceId,
@@ -142,11 +136,16 @@ export function registerHeaderButtons(client: PluginClientContext, handlers: Hea
           title: messages.message("common.splitView"),
           icon: "Columns2",
           label: messages.message("common.splitView"),
-          behavior: { kind: "menu", items },
+          behavior: buildBehavior(workspaceId),
         },
       }),
     );
   };
+
+  const unsubscribeViewport = subscribeCompactViewport(() => {
+    if (!isWebRuntime) return;
+    refreshButtons();
+  });
 
   /** Keeps header buttons in sync with active workspaces, pruning archived/deleted ones. */
   const sync = (activeWorkspaces: readonly { id: string; hostId?: string }[], hostId?: string) => {
@@ -206,6 +205,7 @@ export function registerHeaderButtons(client: PluginClientContext, handlers: Hea
     dispose() {
       disposed = true;
       unsubscribe();
+      unsubscribeViewport();
       for (const button of buttons.values()) button.remove();
       buttons.clear();
       hostIds.clear();

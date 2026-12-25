@@ -1,0 +1,58 @@
+# Vue scindée — Guide utilisateur
+
+> [English version](guide.md) · [Retour au README](../README.md)
+
+L'essentiel pour prendre en main **Vue scindée** dans Paseo en quelques gestes.
+
+## 1. Démarrer en 30 secondes
+
+1. **Ouvrir Vue scindée** : cliquez sur **Vue scindée** en haut de la barre latérale (ou `Ctrl+Maj+S` / `Cmd+Maj+S`), ou appuyez sur l'icône **Vue scindée** dans l'en-tête d'un espace de travail puis **Ouvrir avec une autre…**.
+2. **Choisir deux conversations** : sélectionnez la première conversation, puis la seconde — sur n'importe quel espace de travail ou hôte connecté. Utilisez la recherche, les onglets d'hôtes, **Filtres** ou **Tri et affichage** pour affiner la liste.
+3. **Ajuster la disposition** :
+   - Glissez le séparateur pour redimensionner ; double-cliquez ou appuyez deux fois (`Ctrl+Maj+0` / `Cmd+Maj+0`) pour revenir à **50/50**.
+   - Utilisez la pastille centrée sur le séparateur pour **inverser les panneaux** (`Ctrl+Maj+X` / `Cmd+Maj+X`) ou basculer **côte à côte ↔ empilé** (`Ctrl+Maj+L` / `Cmd+Maj+L`).
+   - Appuyez sur le titre d'une conversation pour la changer, ou sur **×** pour la retirer. Un bandeau **Annuler** apparaît brièvement en haut en cas de fausse manœuvre.
+
+## 2. Usages courants
+
+- **Suivre un agent sans risque (Lecture seule)** : appuyez sur l'icône **œil** (`Ctrl+Maj+1` / `Ctrl+Maj+2`) pour masquer le champ de saisie tout en gardant interactives les demandes de permission et les questions.
+- **Demander un 2e avis** : ouvrez le menu **⋯** d'une conversation → **Demander un 2e avis…**. Vue scindée crée un nouvel agent dans le même espace de travail (avec le fournisseur et le modèle de votre choix, en indiquant quelle conversation sera remplacée), prérempli avec la dernière réponse. Appuyez sur `Ctrl+Entrée` / `Cmd+Entrée` pour créer et envoyer.
+- **Transférer une réponse ou écrire aux deux** :
+  - Depuis **⋯** → **Envoyer la réponse…** pour prévisualiser, appliquer un préfixe rapide (*Critiquer*, *Résumer*, *Continuer*), pré-remplir la saisie de l'autre panneau, envoyer directement (même entre hôtes) ou copier.
+  - Depuis **⋯** → **Envoyer un message aux deux…** (`Ctrl+Maj+Y` / `Cmd+Maj+Y`) pour envoyer le même message aux deux conversations en parallèle.
+- **Suivre un sous-agent à côté du parent** : lorsqu'une conversation a un agent parent, des sous-agents ou des processus en arrière-plan, appuyez sur le badge discret dans son en-tête pour ouvrir n'importe quelle conversation liée directement dans l'autre panneau.
+- **Garder vos paires habituelles sous la main** : épinglez jusqu'à **3 paires** depuis le menu **⋯** ou une ligne de paire. Rouvrez vos paires épinglées ou récentes depuis l'écran vide, le bouton signet du sélecteur ou **⋯ → Paires enregistrées…**.
+- **Ajouter une conversation dans un espace de travail (ordinateur)** : depuis le bouton d'en-tête d'un espace de travail → **Ajouter une conversation dans cet espace de travail…** pour ouvrir une seconde conversation dans un panneau redimensionnable à côté de vos fichiers et terminaux.
+
+## 3. Raccourcis clavier
+
+Les raccourcis ci-dessous s'appliquent lorsque **Vue scindée** est ouverte (sauf *Ouvrir* et *Ouvrir avec une autre…*, disponibles partout) et sont personnalisables dans **Paramètres → Raccourcis**.
+
+| Action | Windows / Linux | macOS |
+| --- | --- | --- |
+| Ouvrir Vue scindée | `Ctrl+Maj+S` | `Cmd+Maj+S` |
+| Inverser les panneaux | `Ctrl+Maj+X` | `Cmd+Maj+X` |
+| Basculer côte à côte / empilé | `Ctrl+Maj+L` | `Cmd+Maj+L` |
+| Revenir à 50/50 | `Ctrl+Maj+0` | `Cmd+Maj+0` |
+| Basculer vers l'autre panneau | `Ctrl+Maj+O` | `Cmd+Maj+O` |
+| Agrandir / restaurer le panneau actif | `Ctrl+Maj+M` | `Cmd+Maj+M` |
+| Lecture seule (gauche / haut) | `Ctrl+Maj+1` | `Cmd+Maj+1` |
+| Lecture seule (droite / bas) | `Ctrl+Maj+2` | `Cmd+Maj+2` |
+| Envoyer un message aux deux | `Ctrl+Maj+Y` | `Cmd+Maj+Y` |
+
+*Autres actions assignables (sans raccourci par défaut)* : envoi direct (*gauche*, *droite*, *haut*, *bas*), changer la conversation gauche/droite et *Annuler*.
+
+## 4. Avec Sidebar+
+
+Lorsque [Sidebar+](https://github.com/Berbere2Gaule/paseo-sidebar-plus) est installé avec Vue scindée :
+
+- **Envoi direct depuis la barre latérale** : clic droit ou appui long sur n'importe quel espace de travail dans Sidebar+ pour l'ouvrir avec un autre ou l'envoyer directement à gauche, à droite, en haut ou en bas.
+- **Icônes et couleurs d'hôtes partagées** : les en-têtes et le sélecteur de Vue scindée reprennent automatiquement vos icônes et couleurs d'hôtes définies dans Sidebar+.
+- **Repères dans la barre latérale** : lorsque Vue scindée est affichée, Sidebar+ signale discrètement les espaces de travail ouverts dans les deux panneaux.
+
+## 5. Mobile, tablette et limites
+
+- **Téléphone** : basculez librement entre **deux onglets en haut** et l'affichage **empilé** ; le bouton d'en-tête d'un espace de travail lance directement **Ouvrir avec une autre…** en un geste.
+- **Tablette en portrait** : le premier lancement s'ouvre par défaut en mode empilé pour plus de confort de lecture, et le mode côte à côte réduit la largeur minimale pour garder le redimensionnement fluide.
+- **Confidentialité et stockage** : 100 % client (aucun sous-processus serveur, aucune exécution shell, aucun appel réseau externe). Seuls la disposition, les paires enregistrées et les préférences du sélecteur sont mémorisés localement sur l'appareil (`scope: "device"`).
+- **Tâches et terminaux de l'espace** : la liste interne des tâches au-dessus du champ de saisie n'est pas exposée aux plugins par `AgentChat` ; utilisez **⋯ → Ouvrir dans son espace de travail** pour accéder aux contrôles complets.

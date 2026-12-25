@@ -1,45 +1,45 @@
 {
   "id": "paseo-split-view",
   "name": "Split view",
-  "description": "Lightweight, client-only split view for two Paseo conversations across workspaces and devices — desktop, tablet, and mobile.",
+  "description": "Lightweight, client-only split view for two Paseo conversations across workspaces and hosts — desktop, tablet, and mobile.",
   "icon": "assets/icon.png",
   "media": [
     "assets/screenshot-en.png"
   ],
   "requirements": {
-    "paseo": ">=0.21.5"
+    "paseo": ">=0.22.2"
   },
   "translations": {
     "fr": {
       "name": "Vue scindée",
-      "description": "Vue scindée légère et 100 % client pour deux conversations Paseo multi-espaces et multi-appareils — ordinateur, tablette et mobile.",
+      "description": "Vue scindée légère et 100 % client pour deux conversations Paseo multi-espaces et multi-hôtes — ordinateur, tablette et mobile.",
       "media": [
         "assets/screenshot-fr.png"
       ]
     },
     "es": {
       "name": "Vista dividida",
-      "description": "Vista dividida ligera y 100 % cliente para dos conversaciones de Paseo entre espacios de trabajo y dispositivos — escritorio, tablet y móvil."
+      "description": "Vista dividida ligera y 100 % cliente para dos conversaciones de Paseo entre espacios de trabajo y hosts — escritorio, tablet y móvil."
     },
     "pt-BR": {
       "name": "Tela dividida",
-      "description": "Tela dividida leve e 100% cliente para duas conversas do Paseo entre workspaces e dispositivos — computador, tablet e celular."
+      "description": "Tela dividida leve e 100% cliente para duas conversas do Paseo entre workspaces e hosts — computador, tablet e celular."
     },
     "zh-CN": {
       "name": "分屏视图",
-      "description": "轻量、纯客户端的分屏视图，支持在桌面端、平板和手机上跨工作区与设备同时查看两个 Paseo 对话。"
+      "description": "轻量、纯客户端的分屏视图，支持在桌面端、平板和手机上跨工作区与主机同时查看两个 Paseo 对话。"
     },
     "ja": {
       "name": "分割ビュー",
-      "description": "ワークスペースやデバイスをまたいで2つの Paseo 会話を同時に扱える、軽量なクライアント専用分割ビュー（デスクトップ・タブレット・モバイル対応）。"
+      "description": "ワークスペースやホストをまたいで2つの Paseo 会話を同時に扱える、軽量なクライアント専用分割ビュー（デスクトップ・タブレット・モバイル対応）。"
     },
     "ko": {
       "name": "분할 보기",
-      "description": "데스크톱, 태블릿, 모바일에서 워크스페이스와 기기를 넘나들며 두 개의 Paseo 대화를 나란히 볼 수 있는 가벼운 클라이언트 전용 분할 보기."
+      "description": "데스크톱, 태블릿, 모바일에서 워크스페이스와 호스트를 넘나들며 두 개의 Paseo 대화를 나란히 볼 수 있는 가벼운 클라이언트 전용 분할 보기."
     },
     "ru": {
       "name": "Разделённый вид",
-      "description": "Лёгкий клиентский режим разделённого экрана для двух диалогов Paseo из разных рабочих пространств и устройств — на ПК, планшете и смартфоне."
+      "description": "Лёгкий клиентский режим разделённого экрана для двух диалогов Paseo из разных рабочих пространств и хостов — на ПК, планшете и смартфоне."
     }
   }
 }

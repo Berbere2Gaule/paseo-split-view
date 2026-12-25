@@ -3,7 +3,6 @@ import { useAgent, useWorkspace } from "@getpaseo/plugin/client";
 import { Icon, Modal, ProviderIcon } from "@getpaseo/plugin/client/ui";
 import { memo, useCallback, useMemo } from "react";
 import { Pressable, Text, View } from "react-native";
-import { ACTION_HIT_SLOP } from "./divider";
 import { useSplitTranslation } from "./i18n";
 import {
   formatConversationLabels,
@@ -13,7 +12,17 @@ import {
   useAgentRefPair,
   useHostInfo,
 } from "./status";
-import { isPairPinned, targetHostId, type RecentPair } from "./store";
+import { isPairPinned, selectInlinePairs, targetHostId, type RecentPair } from "./store";
+import {
+  CONTROL_SIZE,
+  HINT_ICON,
+  IconButton,
+  LINE_ICON,
+  LineIcon,
+  pressable,
+  RADIUS,
+  textSize,
+} from "./ui";
 
 type Theme = PluginHostProps["theme"];
 
@@ -93,11 +102,9 @@ const PairRow = memo(function PairRow({
       style={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 6,
-        paddingLeft: 10,
-        paddingRight: onTogglePin ? 6 : 10,
-        paddingVertical: 6,
-        borderRadius: 8,
+        gap: 4,
+        padding: 4,
+        borderRadius: RADIUS.box,
         borderWidth: 1,
         borderColor: theme.colors.border,
         backgroundColor: theme.colors.surface1,
@@ -107,64 +114,64 @@ const PairRow = memo(function PairRow({
         accessibilityRole="button"
         accessibilityLabel={t("picker.reopenPairLabel", { left: leftTitle, right: rightTitle })}
         onPress={handlePress}
-        style={{
+        style={pressable(theme, {
           flex: 1,
           minWidth: 0,
+          minHeight: CONTROL_SIZE,
           flexDirection: "row",
           alignItems: "center",
           gap: 8,
-          paddingVertical: 2,
-        }}
+          paddingHorizontal: 6,
+          borderRadius: RADIUS.button,
+        })}
       >
-        <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 5 }}>
+        <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6 }}>
           {hasProviderIcon && leftAgent ? (
-            <ProviderIcon
-              provider={leftAgent.provider}
-              hostId={leftHostId}
-              size={12}
-              color={theme.colors.foregroundMuted}
-            />
+            <LineIcon>
+              <ProviderIcon
+                provider={leftAgent.provider}
+                hostId={leftHostId}
+                size={LINE_ICON}
+                color={theme.colors.foregroundMuted}
+              />
+            </LineIcon>
           ) : null}
           <Text
             numberOfLines={1}
-            style={{ flexShrink: 1, color: theme.colors.foreground, fontSize: theme.fontSize?.sm ?? 12 }}
+            style={{ flexShrink: 1, color: theme.colors.foreground, fontSize: textSize(theme) }}
           >
             {leftTitle}
           </Text>
         </View>
-        <Icon name="Columns2" size={12} color={theme.colors.foregroundMuted} />
-        <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 5 }}>
+        <Icon name="Columns2" size={HINT_ICON} color={theme.colors.foregroundMuted} />
+        <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6 }}>
           {hasProviderIcon && rightAgent ? (
-            <ProviderIcon
-              provider={rightAgent.provider}
-              hostId={rightHostId}
-              size={12}
-              color={theme.colors.foregroundMuted}
-            />
+            <LineIcon>
+              <ProviderIcon
+                provider={rightAgent.provider}
+                hostId={rightHostId}
+                size={LINE_ICON}
+                color={theme.colors.foregroundMuted}
+              />
+            </LineIcon>
           ) : null}
           <Text
             numberOfLines={1}
-            style={{ flexShrink: 1, color: theme.colors.foreground, fontSize: theme.fontSize?.sm ?? 12 }}
+            style={{ flexShrink: 1, color: theme.colors.foreground, fontSize: textSize(theme) }}
           >
             {rightTitle}
           </Text>
         </View>
       </Pressable>
       {onTogglePin ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={pinLabel}
-          {...({ title: pinLabel } as object)}
-          hitSlop={ACTION_HIT_SLOP}
+        <IconButton
+          icon={pinned ? "PinOff" : "Pin"}
+          title={pinLabel}
+          iconSize={LINE_ICON}
+          color={pinned ? theme.colors.accent : undefined}
+          theme={theme}
           onPress={handlePinPress}
-          style={{ padding: 4, borderRadius: 6 }}
-        >
-          <Icon
-            name={pinned ? "PinOff" : "Pin"}
-            size={13}
-            color={pinned ? theme.colors.accent : theme.colors.foregroundMuted}
-          />
-        </Pressable>
+        />
       ) : null}
     </View>
   );
@@ -180,6 +187,7 @@ export const RecentPairsBar = memo(function RecentPairsBar({
   theme,
   onOpenPair,
   onTogglePin,
+  onShowAll,
 }: {
   pairs: readonly RecentPair[];
   pinnedPairs?: readonly RecentPair[];
@@ -189,20 +197,30 @@ export const RecentPairsBar = memo(function RecentPairsBar({
   theme: Theme;
   onOpenPair(pair: RecentPair): void;
   onTogglePin?(pair: RecentPair): void;
+  onShowAll?(): void;
 }) {
   const { t } = useSplitTranslation();
-  const unpinnedRecent = useMemo(
-    () =>
-      pairs.filter((pair) => !isPairPinned(pinnedPairs, pair.left, pair.right, fallbackHostId)),
-    [pairs, pinnedPairs, fallbackHostId],
-  );
+  const selection = useMemo(() => {
+    if (inModal) {
+      const unpinnedRecent = pairs.filter(
+        (pair) => !isPairPinned(pinnedPairs, pair.left, pair.right, fallbackHostId),
+      );
+      return {
+        pinned: pinnedPairs,
+        recent: unpinnedRecent,
+        totalCount: pinnedPairs.length + unpinnedRecent.length,
+        overflowCount: 0,
+      };
+    }
+    return selectInlinePairs(pinnedPairs, pairs, fallbackHostId);
+  }, [inModal, pairs, pinnedPairs, fallbackHostId]);
 
   const styles = useMemo(
     () => ({
       wrap: {
-        marginHorizontal: inModal ? 0 : compact ? 8 : 12,
-        marginTop: inModal ? 0 : 8,
-        marginBottom: inModal ? 0 : 2,
+        marginHorizontal: 0,
+        marginTop: 0,
+        marginBottom: inModal ? 0 : 10,
         gap: 10,
       },
       section: {
@@ -211,32 +229,48 @@ export const RecentPairsBar = memo(function RecentPairsBar({
       header: {
         flexDirection: "row" as const,
         alignItems: "center" as const,
-        gap: 5,
+        gap: 6,
         paddingHorizontal: 2,
       },
       label: {
         color: theme.colors.foregroundMuted,
-        fontSize: theme.fontSize?.sm ?? 12,
+        fontSize: textSize(theme),
         flex: 1,
         minWidth: 0,
+      },
+      showAllBtn: {
+        alignSelf: "flex-start" as const,
+        flexDirection: "row" as const,
+        alignItems: "center" as const,
+        gap: 6,
+        minHeight: 28,
+        paddingHorizontal: 11,
+        borderRadius: RADIUS.pill,
+        borderWidth: 1,
+        borderColor: theme.colors.border,
+        backgroundColor: theme.colors.surface1,
+      },
+      showAllText: {
+        color: theme.colors.foregroundMuted,
+        fontSize: textSize(theme),
       },
     }),
     [theme, compact, inModal],
   );
 
-  if (pinnedPairs.length === 0 && unpinnedRecent.length === 0) return null;
+  if (selection.pinned.length === 0 && selection.recent.length === 0) return null;
 
   return (
     <View style={styles.wrap}>
-      {pinnedPairs.length > 0 ? (
+      {selection.pinned.length > 0 ? (
         <View style={styles.section}>
           <View style={styles.header}>
-            <Icon name="Pin" size={13} color={theme.colors.accent} />
+            <Icon name="Pin" size={LINE_ICON} color={theme.colors.accent} />
             <Text style={styles.label} numberOfLines={1}>
               {t("picker.pinnedPairs")}
             </Text>
           </View>
-          {pinnedPairs.map((pair) => (
+          {selection.pinned.map((pair) => (
             <PairRow
               key={`pin:${pair.left.hostId ?? ""}:${pair.left.agentId}|${pair.right.hostId ?? ""}:${pair.right.agentId}`}
               pair={pair}
@@ -249,15 +283,15 @@ export const RecentPairsBar = memo(function RecentPairsBar({
           ))}
         </View>
       ) : null}
-      {unpinnedRecent.length > 0 ? (
+      {selection.recent.length > 0 ? (
         <View style={styles.section}>
           <View style={styles.header}>
-            <Icon name="History" size={13} color={theme.colors.foregroundMuted} />
+            <Icon name="History" size={LINE_ICON} color={theme.colors.foregroundMuted} />
             <Text style={styles.label} numberOfLines={1}>
               {t("picker.recentPairs")}
             </Text>
           </View>
-          {unpinnedRecent.map((pair) => (
+          {selection.recent.map((pair) => (
             <PairRow
               key={`recent:${pair.left.hostId ?? ""}:${pair.left.agentId}|${pair.right.hostId ?? ""}:${pair.right.agentId}`}
               pair={pair}
@@ -269,6 +303,19 @@ export const RecentPairsBar = memo(function RecentPairsBar({
             />
           ))}
         </View>
+      ) : null}
+      {!inModal && selection.overflowCount > 0 && onShowAll ? (
+        <Pressable
+          accessibilityRole="button"
+          hitSlop={8}
+          style={pressable(theme, styles.showAllBtn)}
+          onPress={onShowAll}
+        >
+          <Icon name="Bookmark" size={LINE_ICON} color={theme.colors.foregroundMuted} />
+          <Text style={styles.showAllText}>
+            {t("picker.showAllPairs", { count: selection.totalCount })}
+          </Text>
+        </Pressable>
       ) : null}
     </View>
   );
@@ -318,7 +365,7 @@ export const PairsModal = memo(function PairsModal({
           <Text
             style={{
               color: theme.colors.foregroundMuted,
-              fontSize: theme.fontSize?.sm ?? 13,
+              fontSize: textSize(theme),
             }}
           >
             {t("pairsModal.empty")}

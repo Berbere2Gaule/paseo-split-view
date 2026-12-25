@@ -1,4 +1,5 @@
 import type { PluginHostProps } from "@getpaseo/plugin/client";
+import { RADIUS, textSize, titleSize } from "./ui";
 
 type Theme = PluginHostProps["theme"];
 
@@ -8,7 +9,7 @@ export function createFormStyles(theme: Theme) {
     group: { marginBottom: 14 },
     fieldLabel: {
       color: theme.colors.foreground,
-      fontSize: theme.fontSize?.sm ?? 13,
+      fontSize: textSize(theme),
       marginBottom: 6,
     },
     workspaceCard: {
@@ -17,7 +18,7 @@ export function createFormStyles(theme: Theme) {
       gap: 10,
       paddingHorizontal: 11,
       paddingVertical: 9,
-      borderRadius: 8,
+      borderRadius: RADIUS.box,
       borderWidth: 1,
       borderColor: theme.colors.border,
       backgroundColor: theme.colors.surface1,
@@ -26,19 +27,7 @@ export function createFormStyles(theme: Theme) {
     workspaceTitle: {
       flexShrink: 1,
       color: theme.colors.foreground,
-      fontSize: theme.fontSize?.base ?? 14,
-    },
-    changeBtn: {
-      paddingHorizontal: 9,
-      paddingVertical: 5,
-      borderRadius: 6,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
-      backgroundColor: theme.colors.surface0,
-    },
-    changeBtnText: {
-      color: theme.colors.foreground,
-      fontSize: theme.fontSize?.sm ?? 12,
+      fontSize: titleSize(theme),
     },
     pills: {
       flexDirection: "row" as const,
@@ -53,18 +42,19 @@ export function createFormStyles(theme: Theme) {
     },
     muted: {
       color: theme.colors.foregroundMuted,
-      fontSize: theme.fontSize?.sm ?? 13,
+      fontSize: textSize(theme),
       flexShrink: 1,
     },
     moreBtn: {
       alignSelf: "flex-start" as const,
       marginTop: 6,
       paddingVertical: 4,
-      paddingHorizontal: 2,
+      paddingHorizontal: 6,
+      borderRadius: RADIUS.button,
     },
     moreBtnText: {
       color: theme.colors.accent,
-      fontSize: theme.fontSize?.sm ?? 12,
+      fontSize: textSize(theme),
     },
     footer: {
       paddingTop: 12,
@@ -73,26 +63,8 @@ export function createFormStyles(theme: Theme) {
     },
     errorText: {
       color: theme.colors.statusDanger,
-      fontSize: theme.fontSize?.sm ?? 12,
+      fontSize: textSize(theme),
       marginBottom: 10,
-    },
-    submitBtn: {
-      marginTop: 4,
-      paddingVertical: 10,
-      paddingHorizontal: 14,
-      borderRadius: 8,
-      backgroundColor: theme.colors.accent,
-      flexDirection: "row" as const,
-      alignItems: "center" as const,
-      justifyContent: "center" as const,
-      gap: 6,
-    },
-    submitBtnDisabled: { opacity: 0.5 },
-    submitText: {
-      color: theme.colors.accentForeground,
-      fontSize: theme.fontSize?.sm ?? 13,
-      flexShrink: 1,
-      textAlign: "center" as const,
     },
   };
 }

@@ -7,6 +7,7 @@ import { Pressable, Text, View } from "react-native";
 import { useSplitTranslation, type Translate } from "./i18n";
 import {
   formatConversationLabels,
+  selectAttentionFields,
   selectSlotAgent,
   selectWorkspaceDisplay,
   statusText,
@@ -22,6 +23,17 @@ import {
   type Side,
   type SplitOrientation,
 } from "./store";
+import {
+  CONTROL_HIT_SLOP,
+  CONTROL_SIZE,
+  LINE_ICON,
+  LineIcon,
+  pressable,
+  RADIUS,
+  StatusDot,
+  textSize,
+  titleSize,
+} from "./ui";
 
 type Theme = PluginScreenProps["theme"];
 
@@ -112,35 +124,30 @@ const LinkedAgentRow = memo(function LinkedAgentRow({
       accessibilityRole="button"
       accessibilityLabel={`${labels.primary}${status ? `, ${status}` : ""}, ${alreadyOpposite ? t("linked.alreadyShown") : actionHint}`}
       onPress={handlePress}
-      style={{
+      style={pressable(theme, {
         flexDirection: "row",
         alignItems: "center",
         gap: 10,
         paddingHorizontal: 10,
         paddingVertical: 9,
-        borderRadius: 8,
+        borderRadius: RADIUS.box,
         borderWidth: 1,
         borderColor: alreadyOpposite ? theme.colors.accent : theme.colors.border,
-        backgroundColor: alreadyOpposite ? theme.colors.surface2 : theme.colors.surface1,
-      }}
+        backgroundColor: theme.colors.surface1,
+      }, alreadyOpposite)}
     >
-      <View
-        style={{
-          width: 8,
-          height: 8,
-          borderRadius: 4,
-          backgroundColor: tone === "idle" ? theme.colors.border : toneColor(theme, tone),
-        }}
-      />
+      <StatusDot color={toneColor(theme, tone)} />
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           {hasProviderIcon ? (
-            <ProviderIcon
-              provider={agent.provider}
-              hostId={agent.hostId}
-              size={13}
-              color={theme.colors.foregroundMuted}
-            />
+            <LineIcon>
+              <ProviderIcon
+                provider={agent.provider}
+                hostId={agent.hostId}
+                size={LINE_ICON}
+                color={theme.colors.foregroundMuted}
+              />
+            </LineIcon>
           ) : null}
           <Text
             numberOfLines={1}
@@ -148,7 +155,7 @@ const LinkedAgentRow = memo(function LinkedAgentRow({
             style={{
               flexShrink: 1,
               color: theme.colors.foreground,
-              fontSize: theme.fontSize?.sm ?? 13,
+              fontSize: titleSize(theme),
             }}
           >
             {labels.primary}
@@ -158,10 +165,10 @@ const LinkedAgentRow = memo(function LinkedAgentRow({
               style={{
                 paddingHorizontal: 6,
                 paddingVertical: 1,
-                borderRadius: 4,
+                borderRadius: RADIUS.pill,
                 backgroundColor: theme.colors.surface2,
                 color: theme.colors.foregroundMuted,
-                fontSize: Math.max(10, (theme.fontSize?.sm ?? 12) - 1),
+                fontSize: textSize(theme),
                 overflow: "hidden",
               }}
             >
@@ -174,7 +181,7 @@ const LinkedAgentRow = memo(function LinkedAgentRow({
             numberOfLines={1}
             style={{
               color: theme.colors.foregroundMuted,
-              fontSize: Math.max(11, (theme.fontSize?.sm ?? 12) - 1),
+              fontSize: textSize(theme),
             }}
           >
             {details.join(" · ")}
@@ -185,7 +192,7 @@ const LinkedAgentRow = memo(function LinkedAgentRow({
         numberOfLines={1}
         style={{
           color: alreadyOpposite ? theme.colors.accent : theme.colors.foregroundMuted,
-          fontSize: Math.max(11, (theme.fontSize?.sm ?? 12) - 1),
+          fontSize: textSize(theme),
           flexShrink: 0,
         }}
       >
@@ -208,7 +215,6 @@ export const LinkedConversationsControl = memo(function LinkedConversationsContr
   otherTarget,
   orientation,
   fallbackHostId,
-  compact,
   theme,
   onOpenOpposite,
 }: {
@@ -219,7 +225,6 @@ export const LinkedConversationsControl = memo(function LinkedConversationsContr
   otherTarget?: AgentTarget | null;
   orientation: SplitOrientation;
   fallbackHostId: string;
-  compact: boolean;
   theme: Theme;
   onOpenOpposite(side: Side, target: AgentTarget): void;
 }) {
@@ -263,11 +268,13 @@ export const LinkedConversationsControl = memo(function LinkedConversationsContr
               !candidate.background &&
               candidate.parentAgent?.key === agentKey &&
               (candidate.status === "error" || candidate.requiresAttention),
+            orderBy: compareChildren,
           }
         : EMPTY_AGENT_QUERY,
     [activeChildren.length, agentKey],
   );
   const attentionChildren = useAgents(attentionChildrenQuery);
+  const mostUrgentChild = useAgent(attentionChildren[0] ?? "", selectAttentionFields);
 
   const parentSnapshot = useAgent(parentAgentRef ?? "", selectSlotAgent);
   const hasParent = Boolean(parentAgentRef && parentSnapshot);
@@ -280,20 +287,18 @@ export const LinkedConversationsControl = memo(function LinkedConversationsContr
         flexDirection: "row" as const,
         alignItems: "center" as const,
         gap: 4,
-        paddingHorizontal: compact ? 6 : 6,
-        paddingVertical: compact ? 7 : 3,
-        borderRadius: 6,
-        backgroundColor: theme.colors.surface2,
+        height: CONTROL_SIZE,
+        paddingHorizontal: 8,
+        borderRadius: RADIUS.button,
       },
-      dot: { width: 6, height: 6, borderRadius: 3 },
       count: {
         color: theme.colors.foreground,
-        fontSize: Math.max(11, (theme.fontSize?.sm ?? 12) - 1),
+        fontSize: textSize(theme),
       },
       section: { marginBottom: 14, gap: 6 },
       sectionTitle: {
         color: theme.colors.foregroundMuted,
-        fontSize: theme.fontSize?.sm ?? 12,
+        fontSize: textSize(theme),
         marginBottom: 2,
       },
       bgCard: {
@@ -302,7 +307,7 @@ export const LinkedConversationsControl = memo(function LinkedConversationsContr
         gap: 8,
         paddingHorizontal: 10,
         paddingVertical: 9,
-        borderRadius: 8,
+        borderRadius: RADIUS.box,
         borderWidth: 1,
         borderColor: theme.colors.border,
         backgroundColor: theme.colors.surface1,
@@ -310,10 +315,10 @@ export const LinkedConversationsControl = memo(function LinkedConversationsContr
       bgText: {
         flex: 1,
         color: theme.colors.foreground,
-        fontSize: theme.fontSize?.sm ?? 13,
+        fontSize: textSize(theme),
       },
     }),
-    [theme, compact],
+    [theme],
   );
 
   const handleSelectLinked = useCallback(
@@ -328,7 +333,7 @@ export const LinkedConversationsControl = memo(function LinkedConversationsContr
 
   const dotColor =
     attentionChildren.length > 0
-      ? theme.colors.statusWarning
+      ? toneColor(theme, toneOf(mostUrgentChild))
       : activeChildren.length > 0 || backgroundWorkCount > 0
         ? theme.colors.accent
         : null;
@@ -363,12 +368,12 @@ export const LinkedConversationsControl = memo(function LinkedConversationsContr
         accessibilityRole="button"
         accessibilityLabel={badgeLabel}
         {...({ title: badgeLabel } as object)}
-        hitSlop={4}
-        style={styles.pill}
+        hitSlop={{ top: CONTROL_HIT_SLOP, bottom: CONTROL_HIT_SLOP }}
+        style={pressable(theme, styles.pill, true)}
         onPress={() => setOpen(true)}
       >
-        {dotColor ? <View style={[styles.dot, { backgroundColor: dotColor }]} /> : null}
-        <Icon name={badgeIcon} size={13} color={theme.colors.foregroundMuted} />
+        {dotColor ? <StatusDot color={dotColor} /> : null}
+        <Icon name={badgeIcon} size={LINE_ICON} color={theme.colors.foregroundMuted} />
         {badgeNumber !== null ? <Text style={styles.count}>{badgeNumber}</Text> : null}
       </Pressable>
 
@@ -426,7 +431,7 @@ export const LinkedConversationsControl = memo(function LinkedConversationsContr
               <View style={styles.section}>
                 <Text style={styles.sectionTitle}>{t("linked.backgroundSection")}</Text>
                 <View style={styles.bgCard}>
-                  <Icon name="Activity" size={14} color={theme.colors.accent} />
+                  <Icon name="Activity" size={LINE_ICON} color={theme.colors.accent} />
                   <Text style={styles.bgText}>
                     {backgroundWorkCount === 1
                       ? t("linked.backgroundOne")

@@ -3,7 +3,7 @@ import type { PluginHostProps } from "@getpaseo/plugin/client";
 import { useAgent, useAgents, useWorkspace } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { memo, useMemo } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Text, View } from "react-native";
 import type { Translate } from "./i18n";
 import { formatConversationLabels, selectSlotAgent, selectWorkspaceDisplay } from "./status";
 import {
@@ -15,6 +15,7 @@ import {
   type Slots,
   type SplitOrientation,
 } from "./store";
+import { ActionButton, IconButton, LINE_ICON, textSize, TOUCH } from "./ui";
 
 type Theme = PluginHostProps["theme"];
 
@@ -81,7 +82,7 @@ export const NewSessionBanner = memo(function NewSessionBanner({
         gap: 8,
         paddingLeft: 12,
         paddingRight: 8,
-        paddingVertical: 7,
+        paddingVertical: TOUCH ? 2 : 6,
         borderBottomWidth: 1,
         borderColor: theme.colors.border,
         backgroundColor: theme.colors.surface2,
@@ -90,19 +91,8 @@ export const NewSessionBanner = memo(function NewSessionBanner({
         flex: 1,
         minWidth: 0,
         color: theme.colors.foreground,
-        fontSize: theme.fontSize?.sm ?? 13,
+        fontSize: textSize(theme),
       },
-      open: {
-        paddingHorizontal: 10,
-        paddingVertical: 5,
-        borderRadius: 999,
-        backgroundColor: theme.colors.accent,
-      },
-      openText: {
-        color: theme.colors.accentForeground,
-        fontSize: theme.fontSize?.sm ?? 12,
-      },
-      dismiss: { padding: 6 },
     }),
     [theme],
   );
@@ -128,27 +118,17 @@ export const NewSessionBanner = memo(function NewSessionBanner({
 
   return (
     <View style={styles.bar}>
-      <Icon name="MessageSquarePlus" size={15} color={theme.colors.accent} />
+      <Icon name="MessageSquarePlus" size={LINE_ICON} color={theme.colors.accent} />
       <Text style={styles.label} numberOfLines={1}>
         {t("newSession.message", { title: primary })}
       </Text>
-      <Pressable
-        accessibilityRole="button"
-        style={styles.open}
+      <ActionButton
+        small
+        label={t(openKey[sidePlacement(pending.side, orientation)])}
+        theme={theme}
         onPress={() => onOpen(pending, { agentId: agentRef.id, hostId: agentRef.hostId })}
-      >
-        <Text style={styles.openText}>
-          {t(openKey[sidePlacement(pending.side, orientation)])}
-        </Text>
-      </Pressable>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={t("common.close")}
-        style={styles.dismiss}
-        onPress={onDismiss}
-      >
-        <Icon name="X" size={14} color={theme.colors.foregroundMuted} />
-      </Pressable>
+      />
+      <IconButton icon="X" title={t("common.close")} theme={theme} onPress={onDismiss} />
     </View>
   );
 });

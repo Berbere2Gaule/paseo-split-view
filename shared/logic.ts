@@ -827,6 +827,25 @@ export function matchesPeriodFilter(
   return !Number.isNaN(time) && time >= cutoff;
 }
 
+export function compareTitleLabels(a: string, b: string): number {
+  return a.localeCompare(b, undefined, { sensitivity: "base", numeric: true });
+}
+
+export function conversationSortLabel(
+  agent: {
+    readonly title?: string | null;
+    readonly parentAgentId?: string | null;
+    readonly workspaceKey: string;
+  },
+  workspaceLabels: ReadonlyMap<string, string>,
+  sharedWorkspaceKeys: ReadonlySet<string>,
+): string {
+  const agentTitle = agent.title?.trim() || "";
+  const preferAgent = Boolean(agent.parentAgentId) || sharedWorkspaceKeys.has(agent.workspaceKey);
+  if (preferAgent && agentTitle) return agentTitle;
+  return workspaceLabels.get(agent.workspaceKey)?.trim() || agentTitle;
+}
+
 export interface SortablePickerGroup {
   readonly key: string;
   readonly title: string | null;
@@ -863,7 +882,7 @@ export function sortPickerGroups<G extends SortablePickerGroup>(
     }
     if (a.group.key === OTHER_PROJECT_KEY && b.group.key !== OTHER_PROJECT_KEY) return 1;
     if (b.group.key === OTHER_PROJECT_KEY && a.group.key !== OTHER_PROJECT_KEY) return -1;
-    return (a.group.title ?? a.group.key).localeCompare(b.group.title ?? b.group.key);
+    return compareTitleLabels(a.group.title ?? a.group.key, b.group.title ?? b.group.key);
   });
   return indexed.map((entry) => entry.group);
 }
@@ -890,7 +909,7 @@ export function sortProjectOptions(
       const rankB = recencyRank.get(b.key) ?? Number.POSITIVE_INFINITY;
       if (rankA !== rankB) return rankA - rankB;
     }
-    return a.label.localeCompare(b.label);
+    return compareTitleLabels(a.label, b.label);
   });
 }
 
@@ -1804,4 +1823,145 @@ export function createSplitStoreCore(onChange?: (changes: SplitStoreChanges) => 
       this.clearDirtyFlags();
     },
   };
+}
+
+export type StatusFilter = "all" | "active" | "attention";
+
+export interface PickerFilterState {
+  readonly hostId: string | null;
+  readonly project: string | null;
+  /** Several widen the results. An empty list means every provider. */
+  readonly providers: readonly string[];
+  readonly status: StatusFilter;
+  readonly period: PeriodFilter;
+  readonly pinnedOnly: boolean;
+}
+
+export const DEFAULT_PICKER_FILTERS: PickerFilterState = {
+  hostId: null,
+  project: null,
+  providers: [],
+  status: "all",
+  period: "all",
+  pinnedOnly: false,
+};
+
+export function samePickerFilters(a: PickerFilterState, b: PickerFilterState): boolean {
+  return (
+    a.hostId === b.hostId &&
+    a.project === b.project &&
+    sameStringList(a.providers, b.providers) &&
+    a.status === b.status &&
+    a.period === b.period &&
+    a.pinnedOnly === b.pinnedOnly
+  );
+}
+
+/** Adds or removes a value, keeping the list sorted so the same choices always compare equal. */
+export function toggleListValue(list: readonly string[], value: string): readonly string[] {
+  return list.includes(value) ? list.filter((other) => other !== value) : [...list, value].sort();
+}
+
+/**
+ * Counts active modal filters, one per chip (excludes host tab selection, which lives directly in
+ * the picker).
+ */
+export function countModalFilters(filters: PickerFilterState): number {
+  let count = filters.providers.length;
+  if (filters.project) count++;
+  if (filters.status !== "all") count++;
+  if (filters.period !== "all") count++;
+  if (filters.pinnedOnly) count++;
+  return count;
+}
+
+/** Clears all modal filters while preserving the active device tab. */
+export function clearModalFilters(filters: PickerFilterState): PickerFilterState {
+  return {
+    ...DEFAULT_PICKER_FILTERS,
+    hostId: filters.hostId,
+  };
+}
+
+export const MAX_INLINE_PAIRS = 3;
+export const MAX_COLLAPSED_PROJECT_PILLS = 6;
+
+export interface InlinePairsSelection {
+  readonly pinned: readonly RecentPair[];
+  readonly recent: readonly RecentPair[];
+  readonly totalCount: number;
+  readonly overflowCount: number;
+}
+
+/**
+ * Caps inline pairs shown inside the empty picker so pinned/recent shortcuts never bury the
+ * conversation list, prioritizing pinned pairs first and reporting how many more exist.
+ */
+export function selectInlinePairs(
+  pinnedPairs: readonly RecentPair[],
+  recentPairs: readonly RecentPair[],
+  fallbackHostId?: string,
+  maxVisible = MAX_INLINE_PAIRS,
+): InlinePairsSelection {
+  const unpinnedRecent = recentPairs.filter(
+    (pair) => !isPairPinned(pinnedPairs, pair.left, pair.right, fallbackHostId),
+  );
+  const totalCount = pinnedPairs.length + unpinnedRecent.length;
+  const cap = Math.max(0, maxVisible);
+  const pinned = pinnedPairs.slice(0, cap);
+  const remaining = Math.max(0, cap - pinned.length);
+  const recent = unpinnedRecent.slice(0, remaining);
+  const shown = pinned.length + recent.length;
+  return {
+    pinned,
+    recent,
+    totalCount,
+    overflowCount: Math.max(0, totalCount - shown),
+  };
+}
+
+/**
+ * Limits project filter pills when collapsed while guaranteeing any currently selected project
+ * remains visible.
+ */
+export function selectVisibleProjectPills(
+  projects: readonly ProjectOption[],
+  activeProjectKey: string | null,
+  expanded: boolean,
+  limit = MAX_COLLAPSED_PROJECT_PILLS,
+): { readonly visible: readonly ProjectOption[]; readonly hiddenCount: number } {
+  if (expanded || projects.length <= limit) {
+    return { visible: projects, hiddenCount: 0 };
+  }
+  const visible = projects.slice(0, limit);
+  if (activeProjectKey && !visible.some((p) => p.key === activeProjectKey)) {
+    const selected = projects.find((p) => p.key === activeProjectKey);
+    if (selected) {
+      return {
+        visible: [...visible.slice(0, Math.max(0, limit - 1)), selected],
+        hiddenCount: Math.max(0, projects.length - limit),
+      };
+    }
+  }
+  return {
+    visible,
+    hiddenCount: Math.max(0, projects.length - visible.length),
+  };
+}
+
+/**
+ * Orders slot header subtitle parts so urgent/live statuses lead instead of being truncated on
+ * narrow split panes.
+ */
+export function formatSlotSubtitle(input: {
+  readonly place?: string | null;
+  readonly host?: string | null;
+  readonly status?: string | null;
+  readonly statusFirst?: boolean;
+  readonly agentTitle?: string | null;
+}): string {
+  const parts = input.statusFirst
+    ? [input.status, input.place, input.host, input.agentTitle]
+    : [input.place, input.host, input.status, input.agentTitle];
+  return parts.filter((part): part is string => Boolean(part && part.trim())).join(" · ");
 }

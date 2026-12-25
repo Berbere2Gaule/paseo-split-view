@@ -8,31 +8,28 @@ import {
   useWorkspace,
   useWorkspaces,
 } from "@getpaseo/plugin/client";
-import {
-  Icon,
-  Modal,
-  ProjectIcon,
-  TextInput as HostTextInput,
-} from "@getpaseo/plugin/client/ui";
+import { Icon, Modal, ProjectIcon } from "@getpaseo/plugin/client/ui";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
-import {
-  ActivityIndicator,
-  Pressable,
-  ScrollView,
-  Text,
-  TextInput as NativeTextInput,
-  View,
-} from "react-native";
+import { Pressable, ScrollView, Text, View } from "react-native";
 import { createFormStyles } from "./form-styles";
 import type { Translate } from "./i18n";
 import { ProviderModelFields, rememberProviderChoice, useProviderChoice } from "./provider-choice";
 import { fold, useHostInfo } from "./status";
+import {
+  ActionButton,
+  HINT_ICON,
+  LINE_ICON,
+  pressable,
+  RADIUS,
+  SearchField,
+  textSize,
+  titleSize,
+} from "./ui";
 
 type Theme = PluginHostProps["theme"];
 
 const hasModal = typeof Modal === "function";
 const hasProjectIcon = typeof ProjectIcon === "function";
-const Input = HostTextInput ?? NativeTextInput;
 
 export const canCreateConversation = hasModal;
 
@@ -152,25 +149,24 @@ const ProjectOptionRow = memo(function ProjectOptionRow({
       accessibilityRole="button"
       accessibilityState={{ selected }}
       onPress={press}
-      style={{
+      style={pressable(theme, {
         flexDirection: "row",
         alignItems: "center",
         gap: 8,
         paddingHorizontal: 10,
         paddingVertical: 8,
-        borderRadius: 8,
-        backgroundColor: selected ? theme.colors.surface2 : "transparent",
-      }}
+        borderRadius: RADIUS.box,
+      }, selected)}
     >
       {hasProjectIcon ? (
         <ProjectIcon project={project.ref} size={16} displayName={title} />
       ) : (
-        <Icon name="Folder" size={15} color={theme.colors.foregroundMuted} />
+        <Icon name="Folder" size={LINE_ICON} color={theme.colors.foregroundMuted} />
       )}
       <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
         <Text
           numberOfLines={1}
-          style={{ color: theme.colors.foreground, fontSize: theme.fontSize?.sm ?? 13 }}
+          style={{ color: theme.colors.foreground, fontSize: titleSize(theme) }}
         >
           {title}
         </Text>
@@ -180,14 +176,14 @@ const ProjectOptionRow = memo(function ProjectOptionRow({
             ellipsizeMode="middle"
             style={{
               color: theme.colors.foregroundMuted,
-              fontSize: Math.max(11, (theme.fontSize?.sm ?? 12) - 1),
+              fontSize: textSize(theme),
             }}
           >
             {subtitle}
           </Text>
         ) : null}
       </View>
-      {selected ? <Icon name="Check" size={14} color={theme.colors.accent} /> : null}
+      {selected ? <Icon name="Check" size={LINE_ICON} color={theme.colors.accent} /> : null}
     </Pressable>
   );
 });
@@ -222,20 +218,19 @@ const WorkspaceOptionRow = memo(function WorkspaceOptionRow({
       accessibilityRole="button"
       accessibilityState={{ selected }}
       onPress={press}
-      style={{
+      style={pressable(theme, {
         flexDirection: "row",
         alignItems: "center",
         gap: 8,
         paddingHorizontal: 10,
         paddingVertical: 8,
-        borderRadius: 8,
-        backgroundColor: selected ? theme.colors.surface2 : "transparent",
-      }}
+        borderRadius: RADIUS.box,
+      }, selected)}
     >
       {hasProjectIcon && ws.project ? (
         <ProjectIcon project={ws.project} size={16} displayName={folder} />
       ) : (
-        <Icon name="Folder" size={15} color={theme.colors.foregroundMuted} />
+        <Icon name="Folder" size={LINE_ICON} color={theme.colors.foregroundMuted} />
       )}
       <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
@@ -244,7 +239,7 @@ const WorkspaceOptionRow = memo(function WorkspaceOptionRow({
             style={{
               flexShrink: 1,
               color: theme.colors.foreground,
-              fontSize: theme.fontSize?.sm ?? 13,
+              fontSize: titleSize(theme),
             }}
           >
             {folder}
@@ -254,10 +249,10 @@ const WorkspaceOptionRow = memo(function WorkspaceOptionRow({
               style={{
                 paddingHorizontal: 6,
                 paddingVertical: 1,
-                borderRadius: 4,
+                borderRadius: RADIUS.pill,
                 backgroundColor: theme.colors.surface2,
                 color: theme.colors.accent,
-                fontSize: Math.max(10, (theme.fontSize?.sm ?? 12) - 1),
+                fontSize: textSize(theme),
               }}
             >
               {badge}
@@ -270,14 +265,14 @@ const WorkspaceOptionRow = memo(function WorkspaceOptionRow({
             ellipsizeMode="middle"
             style={{
               color: theme.colors.foregroundMuted,
-              fontSize: Math.max(11, (theme.fontSize?.sm ?? 12) - 1),
+              fontSize: textSize(theme),
             }}
           >
             {subtitle}
           </Text>
         ) : null}
       </View>
-      {selected ? <Icon name="Check" size={14} color={theme.colors.accent} /> : null}
+      {selected ? <Icon name="Check" size={LINE_ICON} color={theme.colors.accent} /> : null}
     </Pressable>
   );
 });
@@ -320,45 +315,28 @@ function NewConversationModalBody({
       sameBadge: {
         paddingHorizontal: 6,
         paddingVertical: 1,
-        borderRadius: 4,
+        borderRadius: RADIUS.pill,
         backgroundColor: theme.colors.surface2,
         color: theme.colors.accent,
-        fontSize: Math.max(11, (theme.fontSize?.sm ?? 12) - 1),
+        fontSize: textSize(theme),
       },
       workspaceSubtitle: {
         color: theme.colors.foregroundMuted,
-        fontSize: theme.fontSize?.sm ?? 12,
+        fontSize: textSize(theme),
       },
       wsPickerBox: {
         marginTop: 8,
-        borderRadius: 8,
+        borderRadius: RADIUS.box,
         borderWidth: 1,
         borderColor: theme.colors.border,
         backgroundColor: theme.colors.surface0,
         padding: 6,
         gap: 6,
       },
-      wsSearchRow: {
-        flexDirection: "row" as const,
-        alignItems: "center" as const,
-        gap: 6,
-        paddingHorizontal: 8,
-        borderRadius: 6,
-        borderWidth: 1,
-        borderColor: theme.colors.border,
-        backgroundColor: theme.colors.surface1,
-      },
-      wsSearchInput: {
-        flex: 1,
-        minWidth: 0,
-        paddingVertical: 6,
-        color: theme.colors.foreground,
-        fontSize: theme.fontSize?.sm ?? 13,
-      },
       wsList: { maxHeight: 165 },
       sectionHeading: {
         color: theme.colors.foregroundMuted,
-        fontSize: Math.max(11, (theme.fontSize?.sm ?? 12) - 1),
+        fontSize: textSize(theme),
         paddingHorizontal: 10,
         paddingTop: 6,
         paddingBottom: 2,
@@ -369,14 +347,12 @@ function NewConversationModalBody({
         gap: 8,
         paddingHorizontal: 10,
         paddingVertical: 9,
-        marginTop: 4,
-        borderTopWidth: 1,
-        borderColor: theme.colors.border,
+        borderRadius: RADIUS.box,
       },
       nativeRowText: {
         flex: 1,
         color: theme.colors.accent,
-        fontSize: theme.fontSize?.sm ?? 13,
+        fontSize: textSize(theme),
       },
     }),
     [theme],
@@ -681,7 +657,7 @@ function NewConversationModalBody({
                   displayName={selectedFolderTitle ?? undefined}
                 />
               ) : (
-                <Icon name="Folder" size={16} color={theme.colors.foregroundMuted} />
+                <Icon name="Folder" size={LINE_ICON} color={theme.colors.foregroundMuted} />
               )}
               <View style={styles.workspaceBody}>
                 <View style={styles.workspaceTitleRow}>
@@ -704,44 +680,25 @@ function NewConversationModalBody({
                 ) : null}
               </View>
               {canOpenPicker ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={
-                    pickingDest ? t("common.close") : t("create.changeWorkspace")
-                  }
-                  style={styles.changeBtn}
+                <ActionButton
+                  small
+                  variant="secondary"
+                  label={pickingDest ? t("common.close") : t("create.changeWorkspace")}
+                  theme={theme}
                   onPress={() => setPickingDest((open) => !open)}
-                >
-                  <Text style={styles.changeBtnText}>
-                    {pickingDest ? t("common.close") : t("create.changeWorkspace")}
-                  </Text>
-                </Pressable>
+                />
               ) : null}
             </View>
 
             {pickingDest ? (
               <View style={styles.wsPickerBox}>
-                <View style={styles.wsSearchRow}>
-                  <Icon name="Search" size={13} color={theme.colors.foregroundMuted} />
-                  <Input
-                    value={query}
-                    onChangeText={setQuery}
-                    placeholder={t("create.searchFolders")}
-                    placeholderTextColor={theme.colors.foregroundMuted}
-                    autoCorrect={false}
-                    autoCapitalize="none"
-                    style={styles.wsSearchInput}
-                  />
-                  {query ? (
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={t("picker.clearSearch")}
-                      onPress={() => setQuery("")}
-                    >
-                      <Icon name="X" size={13} color={theme.colors.foregroundMuted} />
-                    </Pressable>
-                  ) : null}
-                </View>
+                <SearchField
+                  value={query}
+                  onChangeText={setQuery}
+                  placeholder={t("create.searchFolders")}
+                  clearLabel={t("picker.clearSearch")}
+                  theme={theme}
+                />
                 <ScrollView
                   style={styles.wsList}
                   nestedScrollEnabled
@@ -813,15 +770,18 @@ function NewConversationModalBody({
                 </ScrollView>
 
                 {nativeProjectRef ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    style={styles.nativeRow}
-                    onPress={handleOpenNativeNewWorkspace}
-                  >
-                    <Icon name="FolderPlus" size={14} color={theme.colors.accent} />
-                    <Text style={styles.nativeRowText}>{t("create.openNativeNewWorkspace")}</Text>
-                    <Icon name="SquareArrowOutUpRight" size={13} color={theme.colors.accent} />
-                  </Pressable>
+                  <>
+                    <View style={{ height: 1, backgroundColor: theme.colors.border }} />
+                    <Pressable
+                      accessibilityRole="button"
+                      style={pressable(theme, styles.nativeRow)}
+                      onPress={handleOpenNativeNewWorkspace}
+                    >
+                      <Icon name="FolderPlus" size={LINE_ICON} color={theme.colors.accent} />
+                      <Text style={styles.nativeRowText}>{t("create.openNativeNewWorkspace")}</Text>
+                      <Icon name="SquareArrowOutUpRight" size={HINT_ICON} color={theme.colors.accent} />
+                    </Pressable>
+                  </>
                 ) : null}
               </View>
             ) : null}
@@ -832,22 +792,14 @@ function NewConversationModalBody({
           <View style={styles.footer}>
             {createError ? <Text style={styles.errorText}>{createError}</Text> : null}
 
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ disabled: !canSubmit }}
+            <ActionButton
+              icon="Plus"
+              label={creating ? t("create.creating") : t("create.submit")}
+              busy={creating}
               disabled={!canSubmit}
-              style={[styles.submitBtn, !canSubmit ? styles.submitBtnDisabled : null]}
+              theme={theme}
               onPress={() => void handleCreate()}
-            >
-              {creating ? (
-                <ActivityIndicator size="small" color={theme.colors.accentForeground} />
-              ) : (
-                <Icon name="Plus" size={15} color={theme.colors.accentForeground} />
-              )}
-              <Text style={styles.submitText}>
-                {creating ? t("create.creating") : t("create.submit")}
-              </Text>
-            </Pressable>
+            />
           </View>
         </>
       )}

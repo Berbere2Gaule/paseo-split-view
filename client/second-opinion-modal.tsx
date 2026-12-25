@@ -1,20 +1,27 @@
 import type { PluginWorkspaceSnapshot } from "@getpaseo/plugin";
 import type { PluginHostProps } from "@getpaseo/plugin/client";
 import { useAgent, usePaseo, useWorkspace } from "@getpaseo/plugin/client";
-import { Icon, Modal, TextInput as HostTextInput } from "@getpaseo/plugin/client/ui";
+import { Icon, Modal } from "@getpaseo/plugin/client/ui";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
-  Pressable,
+  Platform,
   Text,
-  TextInput as NativeTextInput,
   View,
+  type NativeSyntheticEvent,
+  type TextInputKeyPressEventData,
 } from "react-native";
 import { createFormStyles } from "./form-styles";
 import type { Translate } from "./i18n";
 import { fetchLastReply } from "./last-reply";
 import { ProviderModelFields, useProviderChoice } from "./provider-choice";
-import { selectSlotAgent, useAgentRef } from "./status";
+import {
+  formatConversationLabels,
+  selectSlotAgent,
+  selectWorkspaceDisplay,
+  useAgentRefPair,
+  useHostInfo,
+} from "./status";
 import {
   pickSecondOpinionChoice,
   targetHostId,
@@ -23,11 +30,11 @@ import {
   type ResolvedProvider,
   type Side,
 } from "./store";
+import { ActionButton, MessageEditor, textSize } from "./ui";
 
 type Theme = PluginHostProps["theme"];
 
 const hasModal = typeof Modal === "function";
-const Input = HostTextInput ?? NativeTextInput;
 
 export const canAskSecondOpinion = hasModal;
 
@@ -35,6 +42,8 @@ export interface SecondOpinionRequest {
   readonly source: AgentTarget;
   /** Side facing `source` when the modal opened. */
   readonly toSide: Side;
+  /** Existing conversation currently open on `toSide`, if any. */
+  readonly replacing?: AgentTarget | null;
 }
 
 /** The last model asked for a second opinion, kept apart from the "New conversation" choice. */
@@ -63,10 +72,36 @@ function SecondOpinionModalBody({
   onCreated(request: SecondOpinionRequest, created: AgentTarget): void;
 }) {
   const paseo = usePaseo();
+  const { labels: hostLabels, multiHost } = useHostInfo();
   const hostId = targetHostId(request.source, currentHostId);
-  const sourceRef = useAgentRef(hostId, request.source.agentId);
+  const replacingHostId = request.replacing ? targetHostId(request.replacing, currentHostId) : null;
+  const [sourceRef, replacingRef] = useAgentRefPair(
+    hostId,
+    request.source.agentId,
+    replacingHostId,
+    request.replacing?.agentId ?? null,
+  );
   const sourceAgent = useAgent(sourceRef ?? "", selectSlotAgent);
   const workspace = useWorkspace(sourceAgent ? sourceAgent.workspace : "", selectWorkspaceFolder);
+  const replacingAgent = useAgent(replacingRef ?? "", selectSlotAgent);
+  const replacingWorkspace = useWorkspace(
+    replacingAgent ? replacingAgent.workspace : "",
+    selectWorkspaceDisplay,
+  );
+  const replacingTitle = useMemo(() => {
+    if (!request.replacing || (!replacingAgent && !replacingWorkspace)) return null;
+    const sameWorkspace = Boolean(
+      sourceAgent && replacingAgent && sourceAgent.workspace.key === replacingAgent.workspace.key,
+    );
+    return formatConversationLabels({
+      agent: replacingAgent,
+      workspace: replacingWorkspace,
+      hostLabel: replacingHostId ? (hostLabels.get(replacingHostId) ?? replacingHostId) : null,
+      multiHost,
+      preferAgentTitle: sameWorkspace || Boolean(replacingAgent?.parentAgentId),
+      fallbackTitle: t("common.conversation"),
+    }).primary;
+  }, [request.replacing, replacingAgent, replacingWorkspace, sourceAgent, replacingHostId, hostLabels, multiHost, t]);
   const sourceProvider = sourceAgent?.provider ?? null;
   const sourceModel = sourceAgent?.model ?? null;
 
@@ -103,21 +138,8 @@ function SecondOpinionModalBody({
       footer: { ...base.footer, paddingTop: compact ? 8 : 12 },
       hint: {
         color: theme.colors.foregroundMuted,
-        fontSize: theme.fontSize?.sm ?? 13,
+        fontSize: textSize(theme),
         marginBottom: compact ? 8 : 14,
-      },
-      editor: {
-        minHeight: compact ? 76 : 130,
-        maxHeight: compact ? 120 : 260,
-        paddingHorizontal: 10,
-        paddingVertical: 9,
-        borderRadius: 8,
-        borderWidth: 1,
-        borderColor: theme.colors.border,
-        backgroundColor: theme.colors.surface1,
-        color: theme.colors.foreground,
-        fontSize: theme.fontSize?.sm ?? 13,
-        textAlignVertical: "top" as const,
       },
     };
   }, [theme, compact]);
@@ -174,9 +196,25 @@ function SecondOpinionModalBody({
     }
   }, [canSubmit, workspace, choice, paseo, trimmed, onClose, onCreated, request, hostId]);
 
+  const handleKeyPress = useCallback(
+    (event: NativeSyntheticEvent<TextInputKeyPressEventData>) => {
+      if (Platform.OS !== "web" || !canSubmit) return;
+      const native = event.nativeEvent as { key?: string; metaKey?: boolean; ctrlKey?: boolean };
+      if (native.key === "Enter" && (native.metaKey || native.ctrlKey)) {
+        (event as { preventDefault?: () => void }).preventDefault?.();
+        void handleCreate();
+      }
+    },
+    [canSubmit, handleCreate],
+  );
+
   return (
     <Modal.Content>
-      <Text style={styles.hint}>{t("secondOpinion.hint")}</Text>
+      <Text style={styles.hint}>
+        {replacingTitle
+          ? t("secondOpinion.replacesHint", { title: replacingTitle })
+          : t("secondOpinion.hint")}
+      </Text>
 
       <ProviderModelFields state={providerState} hostId={hostId} theme={theme} t={t} />
 
@@ -190,36 +228,29 @@ function SecondOpinionModalBody({
         ) : loadError ? (
           <Text style={styles.muted}>{loadError}</Text>
         ) : (
-          <Input
+          <MessageEditor
             value={text}
             onChangeText={setText}
-            multiline
+            onKeyPress={handleKeyPress}
             placeholder={t("forward.previewPlaceholder")}
-            placeholderTextColor={theme.colors.foregroundMuted}
             accessibilityLabel={t("secondOpinion.messageLabel")}
-            style={styles.editor}
+            minHeight={compact ? 76 : 130}
+            maxHeight={compact ? 120 : 260}
+            theme={theme}
           />
         )}
       </View>
 
       <View style={styles.footer}>
         {createError ? <Text style={styles.errorText}>{createError}</Text> : null}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ disabled: !canSubmit }}
+        <ActionButton
+          icon="Send"
+          label={creating ? t("create.creating") : t("secondOpinion.submit")}
+          busy={creating}
           disabled={!canSubmit}
-          style={[styles.submitBtn, !canSubmit ? styles.submitBtnDisabled : null]}
+          theme={theme}
           onPress={() => void handleCreate()}
-        >
-          {creating ? (
-            <ActivityIndicator size="small" color={theme.colors.accentForeground} />
-          ) : (
-            <Icon name="Send" size={14} color={theme.colors.accentForeground} />
-          )}
-          <Text style={styles.submitText}>
-            {creating ? t("create.creating") : t("secondOpinion.submit")}
-          </Text>
-        </Pressable>
+        />
       </View>
     </Modal.Content>
   );

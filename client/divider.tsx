@@ -1,7 +1,6 @@
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
-import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { PanResponder, Platform, Pressable, View, type ViewStyle } from "react-native";
+import { PanResponder, Platform, View, type ViewStyle } from "react-native";
 import {
   clampRatioForSize,
   DEFAULT_RATIO,
@@ -10,24 +9,32 @@ import {
 } from "../shared/settings";
 import { useSplitTranslation } from "./i18n";
 import { setRatio } from "./store";
+import { CONTROL_SIZE, IconButton, PRESS_SIZE, RADIUS, TOUCH } from "./ui";
 
 type Theme = PluginScreenProps["theme"];
 
 const isTouch = Platform.OS !== "web";
 
-/** Shared action button metrics so headers and divider controls stay visually consistent. */
-export const ACTION_ICON_SIZE = 15;
-export const ACTION_BUTTON_SIZE = isTouch ? 28 : 26;
-export const ACTION_HIT_SLOP = isTouch ? 8 : 4;
-
 /** Shortest a stacked conversation may get while dragging the divider, in px. */
 const MIN_PANE_HEIGHT = isTouch ? 150 : 180;
-export const DIVIDER_WIDTH = isTouch ? 16 : 10;
-export const STACKED_DIVIDER_HEIGHT = isTouch ? 36 : 34;
-export const SWAP_SIZE = ACTION_BUTTON_SIZE;
+/**
+ * Side-by-side separator takes 1 px in layout so both headers meet seamlessly at the hairline.
+ * The draggable hit target overlays the seam transparently without carving a gap between panes.
+ */
+export const DIVIDER_WIDTH = 1;
+const DIVIDER_HIT_WIDTH = TOUCH ? 16 : 10;
+const SEAM_PAD = 2;
+/** The seam pill, border included, fits inside the stacked divider. */
+const SEAM_THICKNESS = CONTROL_SIZE + 2 * SEAM_PAD + 2;
+export const STACKED_DIVIDER_HEIGHT = SEAM_THICKNESS;
 
 export function dividerThickness(orientation: SplitOrientation = "horizontal"): number {
   return orientation === "vertical" ? STACKED_DIVIDER_HEIGHT : DIVIDER_WIDTH;
+}
+
+/** 1 px in-flow vertical hairline separating side-by-side panes with zero gutter. */
+export function DividerLine({ theme }: { theme: Theme }) {
+  return <View style={{ width: DIVIDER_WIDTH, backgroundColor: theme.colors.border }} />;
 }
 
 const colResizeCursor: ViewStyle | null =
@@ -51,17 +58,20 @@ export function clampForWidth(ratio: number, width: number): number {
 /**
  * The separator between the two conversations (vertical in side-by-side mode, horizontal when
  * stacked). Drag it to resize (throttled to animation frames), or double-click / double-tap to
- * reset to 50/50.
+ * reset to 50/50. In side-by-side mode (`overlay`), sits transparently over the 1 px `DividerLine`
+ * so the touch/pointer hit target never breaks the top header bars.
  */
 export function Divider({
   ratio,
   size,
   orientation = "horizontal",
+  overlay = false,
   theme,
 }: {
   ratio: number;
   size: number;
   orientation?: SplitOrientation;
+  overlay?: boolean;
   theme: Theme;
 }) {
   const { t } = useSplitTranslation();
@@ -91,10 +101,20 @@ export function Divider({
   const styles = useMemo(
     () => ({
       dividerHorizontal: {
-        width: DIVIDER_WIDTH,
+        width: DIVIDER_HIT_WIDTH,
         alignItems: "center" as const,
         justifyContent: "center" as const,
         backgroundColor: theme.colors.surface0,
+      },
+      dividerHorizontalOverlay: {
+        position: "absolute" as const,
+        top: 0,
+        bottom: 0,
+        width: DIVIDER_HIT_WIDTH,
+        alignItems: "center" as const,
+        justifyContent: "center" as const,
+        backgroundColor: "transparent",
+        zIndex: 5,
       },
       dividerVertical: {
         height: STACKED_DIVIDER_HEIGHT,
@@ -194,22 +214,34 @@ export function Divider({
       orientationRef.current,
     );
 
-  const dividerStyle = isVertical ? styles.dividerVertical : styles.dividerHorizontal;
+  const seamLeft =
+    !isVertical && overlay
+      ? Math.round((size - DIVIDER_WIDTH) * ratio + DIVIDER_WIDTH / 2) -
+        Math.floor(DIVIDER_HIT_WIDTH / 2)
+      : 0;
+  const dividerStyle = isVertical
+    ? styles.dividerVertical
+    : overlay
+      ? [styles.dividerHorizontalOverlay, { left: seamLeft }]
+      : styles.dividerHorizontal;
   const lineStyle = isVertical
     ? dragging
       ? styles.lineVerticalActive
       : styles.lineVertical
     : dragging
       ? styles.lineHorizontalActive
-      : styles.lineHorizontal;
+      : overlay
+        ? null
+        : styles.lineHorizontal;
 
   return (
     <View
       {...responder.panHandlers}
+      collapsable={false}
       accessible
       accessibilityRole="adjustable"
       accessibilityLabel={t(isVertical ? "divider.labelVertical" : "divider.label")}
-      accessibilityHint={t(isTouch ? "divider.hintTouch" : "divider.hint")}
+      accessibilityHint={t(TOUCH ? "divider.hintTouch" : "divider.hint")}
       accessibilityValue={{
         text: t(isVertical ? "divider.valueVertical" : "divider.value", {
           percent: Math.round(ratio * 100),
@@ -223,7 +255,7 @@ export function Divider({
       }}
       style={[dividerStyle, isVertical ? rowResizeCursor : colResizeCursor]}
     >
-      <View style={lineStyle} />
+      {lineStyle ? <View style={lineStyle} /> : null}
     </View>
   );
 }
@@ -236,7 +268,6 @@ export interface SeamAction {
 }
 
 const SEAM_GAP = 2;
-const SEAM_PAD = 2;
 
 /**
  * Controls for the split as a whole (swap the two sides, switch layout), rendered as a unified
@@ -263,9 +294,10 @@ export function SeamControls({
       pill: {
         position: "absolute" as const,
         alignItems: "center" as const,
+        justifyContent: "center" as const,
         gap: SEAM_GAP,
         padding: SEAM_PAD,
-        borderRadius: SWAP_SIZE / 2 + SEAM_PAD,
+        borderRadius: RADIUS.box,
         backgroundColor: theme.colors.surface0,
         borderWidth: 1,
         borderColor: theme.colors.border,
@@ -276,30 +308,23 @@ export function SeamControls({
         elevation: 2,
         zIndex: 10,
       },
-      button: {
-        width: SWAP_SIZE,
-        height: SWAP_SIZE,
-        borderRadius: SWAP_SIZE / 2,
-        alignItems: "center" as const,
-        justifyContent: "center" as const,
-      },
-      buttonDisabled: {
-        opacity: 0.35,
-      },
     }),
     [theme],
   );
 
   if (actions.length === 0) return null;
-  const along = actions.length * SWAP_SIZE + (actions.length - 1) * SEAM_GAP + 2 * SEAM_PAD + 2;
-  const across = SWAP_SIZE + 2 * SEAM_PAD + 2;
   const isVertical = orientation === "vertical";
+  // Side by side, the buttons stack along their press height.
+  const step = isVertical ? CONTROL_SIZE : PRESS_SIZE;
+  const along = actions.length * step + (actions.length - 1) * SEAM_GAP + 2 * SEAM_PAD + 2;
+  const across = SEAM_THICKNESS;
   const seam = isVertical
     ? Math.round((height - STACKED_DIVIDER_HEIGHT) * ratio + STACKED_DIVIDER_HEIGHT / 2)
     : Math.round((width - DIVIDER_WIDTH) * ratio + DIVIDER_WIDTH / 2);
   const posStyle = isVertical
     ? {
         flexDirection: "row" as const,
+        height: across,
         top: seam - across / 2,
         left: Math.round(width / 2 - along / 2),
       }
@@ -312,23 +337,14 @@ export function SeamControls({
   return (
     <View style={[styles.pill, posStyle]}>
       {actions.map((action) => (
-        <Pressable
+        <IconButton
           key={action.icon + action.title}
-          accessibilityRole="button"
-          accessibilityLabel={action.title}
-          accessibilityState={{ disabled: Boolean(action.disabled) }}
-          {...({ title: action.title } as object)}
+          icon={action.icon}
+          title={action.title}
+          theme={theme}
           disabled={action.disabled}
-          hitSlop={ACTION_HIT_SLOP}
-          style={[styles.button, action.disabled ? styles.buttonDisabled : null]}
           onPress={action.onPress}
-        >
-          <Icon
-            name={action.icon}
-            size={ACTION_ICON_SIZE}
-            color={theme.colors.foregroundMuted}
-          />
-        </Pressable>
+        />
       ))}
     </View>
   );

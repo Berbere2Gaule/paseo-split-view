@@ -1,0 +1,58 @@
+# Split view — User guide
+
+> [Version française](guide.fr.md) · [Back to README](../README.md)
+
+A quick reference to get the most out of **Split view** in Paseo.
+
+## 1. Start in 30 seconds
+
+1. **Open Split view**: click **Split view** at the top of the sidebar (or press `Ctrl+Shift+S` / `Cmd+Shift+S`), or click the **Split view** icon in any workspace header and choose **Open with another…**.
+2. **Pick two conversations**: choose the first conversation, then the second — across any workspace or connected host. Use the search bar, host tabs, **Filters**, or **Sort & display** to narrow the list.
+3. **Adjust the layout**:
+   - Drag the separator to resize; double-click or double-tap it (`Ctrl+Shift+0` / `Cmd+Shift+0`) to reset to **50/50**.
+   - Use the centered pill on the separator to **swap panes** (`Ctrl+Shift+X` / `Cmd+Shift+X`) or switch **side-by-side ↔ stacked** (`Ctrl+Shift+L` / `Cmd+Shift+L`).
+   - Tap a conversation's title to switch it, or press **×** to remove it. An inline **Undo** bar appears briefly if you change your mind.
+
+## 2. Common workflows
+
+- **Follow an agent safely (Read-only)**: press the **eye** button (`Ctrl+Shift+1` / `Ctrl+Shift+2`) to hide a conversation's composer while keeping permission prompts and questions interactive.
+- **Ask for a second opinion**: open a conversation's **⋯** menu → **Ask for a second opinion…**. Split view starts a fresh agent in the same workspace (picking provider and model, and telling you which opposite conversation will be replaced) pre-filled with the latest reply. Press `Ctrl+Enter` / `Cmd+Enter` to create and send.
+- **Send a reply across panes or broadcast to both**:
+  - From **⋯** → **Send last reply…** to preview, add a quick prefix (*Critique*, *Summarize*, *Continue*), insert into the other pane's composer, send directly (even across hosts), or copy.
+  - From **⋯** → **Send a message to both…** (`Ctrl+Shift+Y` / `Cmd+Shift+Y`) to send one prompt to both open conversations in parallel.
+- **Inspect subagents side by side**: when a conversation has a parent agent, child subagents, or background tasks, tap the compact badge in its header to open any linked conversation directly in the opposite pane.
+- **Keep recurring pairs handy**: pin up to **3 pairs** from the **⋯** menu or any pair row. Reopen pinned or recent pairs from the empty screen, the picker's bookmark button, or **⋯ → Saved pairs…**.
+- **Add a conversation inside a workspace (desktop)**: from any workspace header button → **Add a conversation in this workspace…** to open a second conversation as a resizable Paseo pane beside your files and terminals.
+
+## 3. Keyboard shortcuts
+
+All shortcuts work while **Split view** is open (except *Open* and *Open with another…*, which work everywhere) and can be customized in **Settings → Shortcuts**.
+
+| Action | Windows / Linux | macOS |
+| --- | --- | --- |
+| Open Split view | `Ctrl+Shift+S` | `Cmd+Shift+S` |
+| Swap panes | `Ctrl+Shift+X` | `Cmd+Shift+X` |
+| Switch side-by-side / stacked | `Ctrl+Shift+L` | `Cmd+Shift+L` |
+| Reset split to 50/50 | `Ctrl+Shift+0` | `Cmd+Shift+0` |
+| Switch active pane | `Ctrl+Shift+O` | `Cmd+Shift+O` |
+| Maximize / restore active pane | `Ctrl+Shift+M` | `Cmd+Shift+M` |
+| Toggle read-only (left / top) | `Ctrl+Shift+1` | `Cmd+Shift+1` |
+| Toggle read-only (right / bottom) | `Ctrl+Shift+2` | `Cmd+Shift+2` |
+| Send a message to both | `Ctrl+Shift+Y` | `Cmd+Shift+Y` |
+
+*Extra bindable actions (no default shortcut)*: direct placement (*left*, *right*, *top*, *bottom*), pick left/right conversation, and *Undo*.
+
+## 4. With Sidebar+
+
+When [Sidebar+](https://github.com/Berbere2Gaule/paseo-sidebar-plus) is installed alongside Split view:
+
+- **Direct send from the sidebar**: right-click or long-press any workspace in Sidebar+ to open it with another or send it directly to the left, right, top, or bottom pane.
+- **Shared host icons and colors**: Split view headers and the conversation picker automatically adopt the host icons and colors you configured in Sidebar+.
+- **Open indicators**: while Split view is active, Sidebar+ subtly marks the workspaces currently shown in the two panes.
+
+## 5. Mobile, tablet & limits
+
+- **Phones**: switch freely between **two top tabs** and a **stacked split**; the workspace header button opens **Open with another…** in one tap.
+- **Portrait tablets**: the first launch automatically defaults to stacked mode for wider reading, and side-by-side mode relaxes minimum pane width so dragging stays smooth.
+- **Privacy & storage**: 100% client-only (no daemon subprocess, no shell execution, no external network calls). Only layout state, saved pairs, and picker preferences are stored locally per device (`scope: "device"`).
+- **Workspace tasks & terminals**: Paseo's built-in task checklist above the composer is not exposed to plugins by `AgentChat`; use **⋯ → Open in its workspace** whenever you need full workspace controls.

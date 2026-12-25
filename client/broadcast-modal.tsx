@@ -1,19 +1,13 @@
 import type { PluginHostProps } from "@getpaseo/plugin/client";
 import { useAgent, usePaseo, useWorkspace } from "@getpaseo/plugin/client";
-import {
-  Icon,
-  Modal,
-  ProviderIcon,
-  TextInput as HostTextInput,
-  useToast,
-} from "@getpaseo/plugin/client/ui";
+import { Icon, Modal, ProviderIcon, useToast } from "@getpaseo/plugin/client/ui";
 import { memo, useCallback, useMemo, useState } from "react";
 import {
-  ActivityIndicator,
-  Pressable,
+  Platform,
   Text,
-  TextInput as NativeTextInput,
   View,
+  type NativeSyntheticEvent,
+  type TextInputKeyPressEventData,
 } from "react-native";
 import type { Translate } from "./i18n";
 import {
@@ -25,13 +19,13 @@ import {
   useHostInfo,
 } from "./status";
 import { targetHostId, type AgentTarget, type SplitOrientation } from "./store";
+import { ActionButton, LINE_ICON, LineIcon, MessageEditor, RADIUS, textSize } from "./ui";
 
 type Theme = PluginHostProps["theme"];
 
 const hasModal = typeof Modal === "function";
 const hasProviderIcon = typeof ProviderIcon === "function";
 const hasUseToast = typeof useToast === "function";
-const Input = HostTextInput ?? NativeTextInput;
 
 export const canBroadcast = hasModal;
 
@@ -117,64 +111,36 @@ function BroadcastModalBody({
         gap: 7,
         paddingHorizontal: 10,
         paddingVertical: 7,
-        borderRadius: 8,
+        borderRadius: RADIUS.box,
         borderWidth: 1,
         borderColor: theme.colors.border,
         backgroundColor: theme.colors.surface1,
       },
       sideTag: {
         color: theme.colors.foregroundMuted,
-        fontSize: Math.max(11, (theme.fontSize?.sm ?? 12) - 1),
+        fontSize: textSize(theme),
       },
       targetTitle: {
         flex: 1,
         minWidth: 0,
         color: theme.colors.foreground,
-        fontSize: theme.fontSize?.sm ?? 13,
+        fontSize: textSize(theme),
       },
       offlineTag: {
         color: theme.colors.statusDanger,
-        fontSize: Math.max(11, (theme.fontSize?.sm ?? 12) - 1),
+        fontSize: textSize(theme),
       },
-      editor: {
-        minHeight: 110,
-        maxHeight: 220,
-        paddingHorizontal: 10,
-        paddingVertical: 9,
-        borderRadius: 8,
-        borderWidth: 1,
-        borderColor: theme.colors.border,
-        backgroundColor: theme.colors.surface1,
-        color: theme.colors.foreground,
-        fontSize: theme.fontSize?.sm ?? 13,
-        textAlignVertical: "top" as const,
-        marginBottom: 10,
-      },
+      editor: { marginBottom: 10 },
       hint: {
         color: theme.colors.foregroundMuted,
-        fontSize: Math.max(11, (theme.fontSize?.sm ?? 12) - 1),
+        fontSize: textSize(theme),
         marginBottom: 10,
       },
       error: {
         color: theme.colors.statusDanger,
-        fontSize: theme.fontSize?.sm ?? 12,
+        fontSize: textSize(theme),
         marginBottom: 10,
       },
-      submitBtn: {
-        flexDirection: "row" as const,
-        alignItems: "center" as const,
-        justifyContent: "center" as const,
-        gap: 6,
-        paddingVertical: 10,
-        paddingHorizontal: 14,
-        borderRadius: 8,
-        backgroundColor: theme.colors.accent,
-      },
-      submitText: {
-        color: theme.colors.accentForeground,
-        fontSize: theme.fontSize?.sm ?? 13,
-      },
-      disabled: { opacity: 0.5 },
     }),
     [theme],
   );
@@ -222,6 +188,18 @@ function BroadcastModalBody({
     rightLabels.primary,
   ]);
 
+  const handleKeyPress = useCallback(
+    (event: NativeSyntheticEvent<TextInputKeyPressEventData>) => {
+      if (Platform.OS !== "web" || !canSubmit) return;
+      const native = event.nativeEvent as { key?: string; metaKey?: boolean; ctrlKey?: boolean };
+      if (native.key === "Enter" && (native.metaKey || native.ctrlKey)) {
+        (event as { preventDefault?: () => void }).preventDefault?.();
+        void handleSendBoth();
+      }
+    },
+    [canSubmit, handleSendBoth],
+  );
+
   const leftTag = t(request.orientation === "vertical" ? "broadcast.topTag" : "broadcast.leftTag");
   const rightTag = t(
     request.orientation === "vertical" ? "broadcast.bottomTag" : "broadcast.rightTag",
@@ -233,12 +211,14 @@ function BroadcastModalBody({
         <View style={styles.targetRow}>
           <Text style={styles.sideTag}>{leftTag}</Text>
           {hasProviderIcon && leftAgent ? (
-            <ProviderIcon
-              provider={leftAgent.provider}
-              hostId={leftHostId}
-              size={13}
-              color={theme.colors.foregroundMuted}
-            />
+            <LineIcon>
+              <ProviderIcon
+                provider={leftAgent.provider}
+                hostId={leftHostId}
+                size={LINE_ICON}
+                color={theme.colors.foregroundMuted}
+              />
+            </LineIcon>
           ) : null}
           <Text style={styles.targetTitle} numberOfLines={1} ellipsizeMode="middle">
             {leftLabels.primary}
@@ -248,12 +228,14 @@ function BroadcastModalBody({
         <View style={styles.targetRow}>
           <Text style={styles.sideTag}>{rightTag}</Text>
           {hasProviderIcon && rightAgent ? (
-            <ProviderIcon
-              provider={rightAgent.provider}
-              hostId={rightHostId}
-              size={13}
-              color={theme.colors.foregroundMuted}
-            />
+            <LineIcon>
+              <ProviderIcon
+                provider={rightAgent.provider}
+                hostId={rightHostId}
+                size={LINE_ICON}
+                color={theme.colors.foregroundMuted}
+              />
+            </LineIcon>
           ) : null}
           <Text style={styles.targetTitle} numberOfLines={1} ellipsizeMode="middle">
             {rightLabels.primary}
@@ -262,35 +244,30 @@ function BroadcastModalBody({
         </View>
       </View>
 
-      <Input
-        value={text}
-        onChangeText={setText}
-        multiline
-        placeholder={t("broadcast.placeholder")}
-        placeholderTextColor={theme.colors.foregroundMuted}
-        accessibilityLabel={t("broadcast.inputLabel")}
-        style={styles.editor}
-      />
+      <View style={styles.editor}>
+        <MessageEditor
+          value={text}
+          onChangeText={setText}
+          onKeyPress={handleKeyPress}
+          placeholder={t("broadcast.placeholder")}
+          accessibilityLabel={t("broadcast.inputLabel")}
+          minHeight={110}
+          maxHeight={220}
+          theme={theme}
+        />
+      </View>
 
       {!canSendBoth ? <Text style={styles.hint}>{t("broadcast.unavailableHint")}</Text> : null}
       {error ? <Text style={styles.error}>{error}</Text> : null}
 
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ disabled: !canSubmit }}
+      <ActionButton
+        icon="Send"
+        label={sending ? t("broadcast.sending") : t("broadcast.submit")}
+        busy={sending}
         disabled={!canSubmit}
-        style={[styles.submitBtn, !canSubmit ? styles.disabled : null]}
+        theme={theme}
         onPress={() => void handleSendBoth()}
-      >
-        {sending ? (
-          <ActivityIndicator size="small" color={theme.colors.accentForeground} />
-        ) : (
-          <Icon name="Send" size={14} color={theme.colors.accentForeground} />
-        )}
-        <Text style={styles.submitText}>
-          {sending ? t("broadcast.sending") : t("broadcast.submit")}
-        </Text>
-      </Pressable>
+      />
     </Modal.Content>
   );
 }
