@@ -9,10 +9,16 @@ import {
   useWorkspaces,
 } from "@getpaseo/plugin/client";
 import { Icon, Modal, ProjectIcon } from "@getpaseo/plugin/client/ui";
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
+import {
+  canChooseIsolation,
+  projectWorkspaceInput,
+  type ProjectIsolation,
+} from "../shared/settings";
 import { createFormStyles } from "./form-styles";
 import type { Translate } from "./i18n";
+import { Pill } from "./picker-controls";
 import { ProviderModelFields, rememberProviderChoice, useProviderChoice } from "./provider-choice";
 import { fold, useHostInfo } from "./status";
 import {
@@ -27,6 +33,9 @@ import {
 } from "./ui";
 
 type Theme = PluginHostProps["theme"];
+type PaseoWorkspaceHandle = Awaited<
+  ReturnType<ReturnType<ReturnType<typeof usePaseo>["projects"]["ref"]>["createWorkspace"]>
+>;
 
 const hasModal = typeof Modal === "function";
 const hasProjectIcon = typeof ProjectIcon === "function";
@@ -301,6 +310,7 @@ function NewConversationModalBody({
   const [chosenDest, setChosenDest] = useState<Destination | null>(null);
   const [pickingDest, setPickingDest] = useState(false);
   const [query, setQuery] = useState("");
+  const [isolation, setIsolation] = useState<ProjectIsolation>("directory");
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
@@ -499,6 +509,15 @@ function NewConversationModalBody({
         ? (selectedProject?.rootPath ?? null)
         : null;
 
+  const showIsolation =
+    destinationReady && activeDest?.kind === "project" && canChooseIsolation(selectedProject?.kind);
+  const isolationOptions: readonly { value: ProjectIsolation; label: string; icon: string }[] = [
+    { value: "directory", label: t("create.isolationDirectory"), icon: "Folder" },
+    { value: "worktree", label: t("create.isolationWorktree"), icon: "FolderGit2" },
+  ];
+  // Kept when starting the agent fails, so a retry does not leave a second workspace behind.
+  const pendingWorkspace = useRef<{ key: string; handle: PaseoWorkspaceHandle } | null>(null);
+
   const clearCreateError = useCallback(() => setCreateError(null), []);
   const providerState = useProviderChoice({
     hostId: destinationReady ? selectedHostId : null,
@@ -569,7 +588,16 @@ function NewConversationModalBody({
         return;
       }
       if (activeDest?.kind === "project" && selectedProject) {
-        const wsHandle = await paseo.projects.ref(selectedProject.ref).createWorkspace();
+        const input = projectWorkspaceInput(
+          { id: selectedProject.ref.id, rootPath: selectedProject.rootPath, kind: selectedProject.kind },
+          isolation,
+        );
+        const pendingKey = `${selectedProject.ref.key}:${input ? "worktree" : "directory"}`;
+        const wsHandle =
+          pendingWorkspace.current?.key === pendingKey
+            ? pendingWorkspace.current.handle
+            : await paseo.projects.ref(selectedProject.ref).createWorkspace(input);
+        pendingWorkspace.current = { key: pendingKey, handle: wsHandle };
         const created = await wsHandle.agents.create({ config });
         rememberProviderChoice(choice);
         onOpenChange(false);
@@ -591,6 +619,7 @@ function NewConversationModalBody({
     activeDest,
     selectedWorkspace,
     selectedProject,
+    isolation,
     paseo,
     onOpenChange,
     onCreated,
@@ -689,6 +718,39 @@ function NewConversationModalBody({
                 />
               ) : null}
             </View>
+
+            {/* No visible title: on a phone, one more titled section would push the button off the sheet. */}
+            {showIsolation && !pickingDest ? (
+              <View
+                role="radiogroup"
+                aria-label={t("create.isolation")}
+                style={[styles.pills, { marginTop: 8 }]}
+              >
+                {isolationOptions.map((option) => {
+                  const active = isolation === option.value;
+                  return (
+                    <Pill
+                      key={option.value}
+                      role="radio"
+                      label={option.label}
+                      active={active}
+                      icon={
+                        <Icon
+                          name={option.icon}
+                          size={LINE_ICON}
+                          color={active ? theme.colors.foreground : theme.colors.foregroundMuted}
+                        />
+                      }
+                      theme={theme}
+                      onPress={() => {
+                        setIsolation(option.value);
+                        clearCreateError();
+                      }}
+                    />
+                  );
+                })}
+              </View>
+            ) : null}
 
             {pickingDest ? (
               <View style={styles.wsPickerBox}>

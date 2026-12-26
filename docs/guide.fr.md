@@ -7,7 +7,8 @@ L'essentiel pour prendre en main **Vue scindée** dans Paseo en quelques gestes.
 ## 1. Démarrer en 30 secondes
 
 1. **Ouvrir Vue scindée** : cliquez sur **Vue scindée** en haut de la barre latérale (ou `Ctrl+Maj+S` / `Cmd+Maj+S`), ou appuyez sur l'icône **Vue scindée** dans l'en-tête d'un espace de travail puis **Ouvrir avec une autre…**.
-2. **Choisir deux conversations** : sélectionnez la première conversation, puis la seconde — sur n'importe quel espace de travail ou hôte connecté. Utilisez la recherche, les onglets d'hôtes, **Filtres** ou **Tri et affichage** pour affiner la liste.
+2. **Choisir deux conversations** : sélectionnez la première conversation, puis la seconde — sur n'importe quel espace de travail ou hôte connecté. Utilisez la recherche, les onglets d'hôtes, **Filtres** (statut, période, projet, fournisseur, étiquettes) ou **Tri et affichage** pour affiner la liste. La recherche trouve aussi les étiquettes des espaces de travail.
+   - Pour en créer une, appuyez sur **+**. Dans un projet git, choisissez entre **Répertoire du projet** (par défaut) et **Nouveau worktree**, créé à partir de la branche par défaut. Pour choisir la branche, passez par **Créer un nouvel espace de travail dans Paseo…**.
 3. **Ajuster la disposition** :
    - Glissez le séparateur pour redimensionner ; double-cliquez ou appuyez deux fois (`Ctrl+Maj+0` / `Cmd+Maj+0`) pour revenir à **50/50**.
    - Utilisez la pastille centrée sur le séparateur pour **inverser les panneaux** (`Ctrl+Maj+X` / `Cmd+Maj+X`) ou basculer **côte à côte ↔ empilé** (`Ctrl+Maj+L` / `Cmd+Maj+L`).

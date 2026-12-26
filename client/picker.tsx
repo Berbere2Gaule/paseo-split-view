@@ -46,6 +46,8 @@ import {
   compareTitleLabels,
   conversationSortLabel,
   countModalFilters,
+  labelFilterOptions,
+  matchesLabelFilter,
   toggleListValue,
   type PickerFilterState,
 } from "../shared/settings";
@@ -104,6 +106,8 @@ const EMPTY_AGENT_GROUP_QUERY = {
 };
 const isVisibleAgent = (agent: PluginAgentSnapshot) => !agent.background;
 const isPinnedWorkspace = (ws: PluginWorkspaceSnapshot) => ws.pinnedAt !== null;
+const isLabelledWorkspace = (ws: PluginWorkspaceSnapshot) => ws.labels.length > 0;
+const groupWorkspaceByLabel = (ws: PluginWorkspaceSnapshot) => ws.labels;
 const groupAgentByProvider = (agent: PluginAgentSnapshot) => agent.provider;
 const groupAgentByWorkspace = (agent: PluginAgentSnapshot) => agent.workspace.key;
 
@@ -591,6 +595,41 @@ export const ConversationPicker = memo(function ConversationPicker({
     return { pinnedWorkspaceKeys: keys, hasPinnedConversation: withAgent };
   }, [pinnedWorkspaces, activeWorkspaceKeys]);
 
+  // Only labels that lead to a conversation are offered, as for pinned workspaces.
+  const labelOptionsQuery = useMemo(
+    () =>
+      filtersOpen
+        ? { hosts: hostFilterList, where: isLabelledWorkspace, groupBy: groupWorkspaceByLabel }
+        : EMPTY_WORKSPACE_GROUP_QUERY,
+    [filtersOpen, hostFilterList],
+  );
+  const labelGroups = useWorkspaces(labelOptionsQuery);
+  const labelOptions = useMemo(
+    () =>
+      labelFilterOptions(
+        labelGroups
+          .filter((group) => group.items.some((ref) => activeWorkspaceKeys.has(ref.key)))
+          .map((group) => group.key),
+        filters.labels,
+      ),
+    [labelGroups, activeWorkspaceKeys, filters.labels],
+  );
+  const labelledWorkspaceQuery = useMemo(
+    () =>
+      filters.labels.length > 0
+        ? {
+            hosts: hostFilterList,
+            where: (ws: PluginWorkspaceSnapshot) => matchesLabelFilter(ws.labels, filters.labels),
+          }
+        : EMPTY_WORKSPACE_QUERY,
+    [filters.labels, hostFilterList],
+  );
+  const labelledWorkspaces = useWorkspaces(labelledWorkspaceQuery);
+  const labelledWorkspaceKeys = useMemo(
+    () => new Set(labelledWorkspaces.map((ref) => ref.key)),
+    [labelledWorkspaces],
+  );
+
   // Lazy workspace metadata queries: skipped on default mount so opening the picker stays instant.
   const groupWorkspaceByKey = useCallback(
     (ws: PluginWorkspaceSnapshot) => ({
@@ -736,6 +775,7 @@ export const ConversationPicker = memo(function ConversationPicker({
         fold(workspace.name).includes(needle) ||
         fold(workspace.projectDisplayName ?? "").includes(needle) ||
         fold(workspace.directory).includes(needle) ||
+        workspace.labels.some((label) => fold(label).includes(needle)) ||
         fold(hostLabel).includes(needle)
       );
     },
@@ -762,6 +802,7 @@ export const ConversationPicker = memo(function ConversationPicker({
       if (!prefs.showSubagents && agent.parentAgentId) return false;
       if (activeProject && workspaceProjects.get(agent.workspace.key) !== activeProject) return false;
       if (activeProviders.length > 0 && !activeProviders.includes(agent.provider)) return false;
+      if (filters.labels.length > 0 && !labelledWorkspaceKeys.has(agent.workspace.key)) return false;
       if (filters.pinnedOnly && !pinnedWorkspaceKeys.has(agent.workspace.key)) return false;
       if (periodCutoff !== null) {
         const time = Date.parse(agent.lastActivityAt);
@@ -790,6 +831,8 @@ export const ConversationPicker = memo(function ConversationPicker({
       activeProject,
       activeProviders,
       workspaceProjects,
+      filters.labels,
+      labelledWorkspaceKeys,
       filters.pinnedOnly,
       pinnedWorkspaceKeys,
       periodCutoff,
@@ -1031,6 +1074,16 @@ export const ConversationPicker = memo(function ConversationPicker({
           })),
       });
     }
+    for (const label of filters.labels) {
+      chips.push({
+        key: `label:${label}`,
+        label,
+        icon: { icon: "Tag", color: theme.colors.foregroundMuted },
+        truncate: true,
+        onClear: () =>
+          setPickerFilters((prev) => ({ ...prev, labels: toggleListValue(prev.labels, label) })),
+      });
+    }
     if (filters.status !== "all") {
       chips.push({
         key: "status",
@@ -1066,10 +1119,12 @@ export const ConversationPicker = memo(function ConversationPicker({
     activeProviders,
     providerOptions,
     projectLabels,
+    filters.labels,
     filters.status,
     filters.pinnedOnly,
     filters.period,
     theme.colors.accent,
+    theme.colors.foregroundMuted,
     t,
   ]);
 
@@ -1416,6 +1471,7 @@ export const ConversationPicker = memo(function ConversationPicker({
         pinnedProjects={pinnedProjectSet}
         hasPinnedWorkspaces={hasPinnedConversation}
         providers={providerOptions}
+        labels={labelOptions}
         filters={resolvedFilters}
         onChangeFilters={setPickerFilters}
         onClearFilters={clearFilters}

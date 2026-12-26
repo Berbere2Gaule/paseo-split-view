@@ -1832,6 +1832,8 @@ export interface PickerFilterState {
   readonly project: string | null;
   /** Several widen the results. An empty list means every provider. */
   readonly providers: readonly string[];
+  /** Workspace label names. Several widen the results. An empty list means no label filter. */
+  readonly labels: readonly string[];
   readonly status: StatusFilter;
   readonly period: PeriodFilter;
   readonly pinnedOnly: boolean;
@@ -1841,6 +1843,7 @@ export const DEFAULT_PICKER_FILTERS: PickerFilterState = {
   hostId: null,
   project: null,
   providers: [],
+  labels: [],
   status: "all",
   period: "all",
   pinnedOnly: false,
@@ -1851,6 +1854,7 @@ export function samePickerFilters(a: PickerFilterState, b: PickerFilterState): b
     a.hostId === b.hostId &&
     a.project === b.project &&
     sameStringList(a.providers, b.providers) &&
+    sameStringList(a.labels, b.labels) &&
     a.status === b.status &&
     a.period === b.period &&
     a.pinnedOnly === b.pinnedOnly
@@ -1867,7 +1871,7 @@ export function toggleListValue(list: readonly string[], value: string): readonl
  * the picker).
  */
 export function countModalFilters(filters: PickerFilterState): number {
-  let count = filters.providers.length;
+  let count = filters.providers.length + filters.labels.length;
   if (filters.project) count++;
   if (filters.status !== "all") count++;
   if (filters.period !== "all") count++;
@@ -1880,6 +1884,49 @@ export function clearModalFilters(filters: PickerFilterState): PickerFilterState
   return {
     ...DEFAULT_PICKER_FILTERS,
     hostId: filters.hostId,
+  };
+}
+
+/** A workspace matches when it carries at least one of the chosen labels. */
+export function matchesLabelFilter(
+  workspaceLabels: readonly string[],
+  chosen: readonly string[],
+): boolean {
+  return chosen.length === 0 || workspaceLabels.some((label) => chosen.includes(label));
+}
+
+/** Labels to offer: those in scope, plus chosen ones that left it, so they can still be removed. */
+export function labelFilterOptions(
+  inScope: readonly string[],
+  chosen: readonly string[],
+): readonly string[] {
+  return [...new Set([...inScope, ...chosen])].sort(compareTitleLabels);
+}
+
+/** Where a conversation created in a project runs. */
+export type ProjectIsolation = "directory" | "worktree";
+
+/** Only a git project can be given a worktree. */
+export function canChooseIsolation(projectKind: string | null | undefined): boolean {
+  return projectKind === "git";
+}
+
+/**
+ * What to pass to `createWorkspace`. Undefined keeps Paseo's default: a workspace directly in the
+ * project's folder. For a worktree, Paseo picks the default branch and the name of the new one.
+ */
+export function projectWorkspaceInput(
+  project: { readonly id: string; readonly rootPath: string; readonly kind: string },
+  isolation: ProjectIsolation,
+) {
+  if (isolation !== "worktree" || !canChooseIsolation(project.kind)) return undefined;
+  return {
+    source: {
+      kind: "worktree" as const,
+      cwd: project.rootPath,
+      projectId: project.id,
+      action: "branch-off" as const,
+    },
   };
 }
 

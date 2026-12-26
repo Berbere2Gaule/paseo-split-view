@@ -7,7 +7,8 @@ A quick reference to get the most out of **Split view** in Paseo.
 ## 1. Start in 30 seconds
 
 1. **Open Split view**: click **Split view** at the top of the sidebar (or press `Ctrl+Shift+S` / `Cmd+Shift+S`), or click the **Split view** icon in any workspace header and choose **Open with another…**.
-2. **Pick two conversations**: choose the first conversation, then the second — across any workspace or connected host. Use the search bar, host tabs, **Filters**, or **Sort & display** to narrow the list.
+2. **Pick two conversations**: choose the first conversation, then the second — across any workspace or connected host. Use the search bar, host tabs, **Filters** (status, period, project, provider, labels), or **Sort & display** to narrow the list. Search also finds workspace labels.
+   - To start a new one, press **+**. In a git project, choose between **Project directory** (default) and **New worktree**, which starts from the default branch. To pick the branch, use **Create a new workspace in Paseo…**.
 3. **Adjust the layout**:
    - Drag the separator to resize; double-click or double-tap it (`Ctrl+Shift+0` / `Cmd+Shift+0`) to reset to **50/50**.
    - Use the centered pill on the separator to **swap panes** (`Ctrl+Shift+X` / `Cmd+Shift+X`) or switch **side-by-side ↔ stacked** (`Ctrl+Shift+L` / `Cmd+Shift+L`).

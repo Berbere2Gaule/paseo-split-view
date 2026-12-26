@@ -43,6 +43,7 @@ export const PickerFiltersModal = memo(function PickerFiltersModal({
   pinnedProjects,
   hasPinnedWorkspaces,
   providers,
+  labels,
   filters,
   onChangeFilters,
   onClearFilters,
@@ -56,6 +57,7 @@ export const PickerFiltersModal = memo(function PickerFiltersModal({
   pinnedProjects: ReadonlySet<string>;
   hasPinnedWorkspaces: boolean;
   providers: readonly ProviderFilterOption[];
+  labels: readonly string[];
   filters: PickerFilterState;
   onChangeFilters(next: PickerFilterState): void;
   onClearFilters(): void;
@@ -226,6 +228,32 @@ export const PickerFiltersModal = memo(function PickerFiltersModal({
                 />
               );
             })}
+          </PillField>
+        ) : null}
+
+        {labels.length > 0 ? (
+          <PillField title={t("filter.labels")} multiple compact={compact} theme={theme}>
+            <Pill
+              role="checkbox"
+              label={t("filter.allLabels")}
+              active={filters.labels.length === 0}
+              accessibilityLabel={`${t("filter.labels")}: ${t("filter.allLabels")}`}
+              theme={theme}
+              onPress={() => onChangeFilters({ ...filters, labels: [] })}
+            />
+            {labels.map((label) => (
+              <Pill
+                key={label}
+                role="checkbox"
+                label={label}
+                active={filters.labels.includes(label)}
+                accessibilityLabel={`${t("filter.labels")}: ${label}`}
+                theme={theme}
+                onPress={() =>
+                  onChangeFilters({ ...filters, labels: toggleListValue(filters.labels, label) })
+                }
+              />
+            ))}
           </PillField>
         ) : null}
 

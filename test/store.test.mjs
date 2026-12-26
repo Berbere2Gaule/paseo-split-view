@@ -9,6 +9,7 @@ import {
   applyForwardPrefix,
   assignAgent,
   buildProjectLabels,
+  canChooseIsolation,
   clampRatio,
   clampRatioForSize,
   clearModalFilters,
@@ -35,6 +36,9 @@ import {
   formatSlotSubtitle,
   isNewNativeSession,
   isPairPinned,
+  labelFilterOptions,
+  matchesLabelFilter,
+  projectWorkspaceInput,
   matchesPeriodFilter,
   MAX_COLLAPSED_GROUPS,
   MAX_COLLAPSED_PROJECT_PILLS,
@@ -1312,11 +1316,12 @@ test("countModalFilters and clearModalFilters exclude the inline device tab", ()
     hostId: "srv_a",
     project: "pc:split",
     providers: ["claude", "codex"],
+    labels: ["urgent"],
     status: "attention",
     period: "week",
     pinnedOnly: true,
   };
-  assert.equal(countModalFilters(combined), 6);
+  assert.equal(countModalFilters(combined), 7);
   assert.deepEqual(clearModalFilters(combined), hostOnly);
 });
 
@@ -1332,6 +1337,36 @@ test("toggleListValue adds and removes providers in a stable order", () => {
   );
   assert.deepEqual(toggleListValue(both, "claude"), ["codex"]);
   assert.deepEqual(toggleListValue(["codex"], "codex"), []);
+});
+
+test("the label filter keeps workspaces carrying at least one chosen label", () => {
+  assert.equal(matchesLabelFilter([], []), true);
+  assert.equal(matchesLabelFilter([], ["bug"]), false);
+  assert.equal(matchesLabelFilter(["bug", "client"], ["client", "urgent"]), true);
+  assert.equal(matchesLabelFilter(["bug"], ["client", "urgent"]), false);
+  assert.equal(
+    samePickerFilters(DEFAULT_PICKER_FILTERS, { ...DEFAULT_PICKER_FILTERS, labels: ["bug"] }),
+    false,
+  );
+});
+
+test("labelFilterOptions sorts labels and keeps a chosen one that left the scope", () => {
+  assert.deepEqual(labelFilterOptions([], []), []);
+  assert.deepEqual(labelFilterOptions(["urgent", "Client", "bug"], []), ["bug", "Client", "urgent"]);
+  assert.deepEqual(labelFilterOptions(["urgent"], ["bug", "urgent"]), ["bug", "urgent"]);
+});
+
+test("a project conversation keeps Paseo's default unless a git project asks for a worktree", () => {
+  const git = { id: "prj_1", rootPath: "C:\\dev\\app", kind: "git" };
+  assert.equal(projectWorkspaceInput(git, "directory"), undefined);
+  assert.deepEqual(projectWorkspaceInput(git, "worktree"), {
+    source: { kind: "worktree", cwd: git.rootPath, projectId: "prj_1", action: "branch-off" },
+  });
+  for (const kind of ["non_git", "directory"]) {
+    assert.equal(canChooseIsolation(kind), false);
+    assert.equal(projectWorkspaceInput({ ...git, kind }, "worktree"), undefined);
+  }
+  assert.equal(canChooseIsolation(undefined), false);
 });
 
 test("conversationSortLabel and compareTitleLabels sort by displayed title naturally", () => {
