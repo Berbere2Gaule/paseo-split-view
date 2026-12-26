@@ -262,10 +262,6 @@ export function getRatios(): SplitRatios {
   return core.getRatios();
 }
 
-export function getRatio(orientation: SplitOrientation = core.getOrientation()): number {
-  return core.getRatios()[orientation];
-}
-
 export function getOrientation(): SplitOrientation {
   return core.getOrientation();
 }
@@ -401,10 +397,6 @@ export function setPickerFilters(
   if (samePickerFilters(pickerFilters, resolved)) return;
   pickerFilters = resolved;
   notify(pickerFiltersListeners);
-}
-
-export function resetPickerFilters() {
-  setPickerFilters(DEFAULT_PICKER_FILTERS);
 }
 
 function setUiState(next: SplitUiState) {

@@ -103,6 +103,7 @@ import {
   subscribeSidebarHostStyles,
   subscribeSplitPublishedState,
 } from "../client/bridge.ts";
+import { defineTranslations } from "../node_modules/@getpaseo/plugin/dist/client/translations.js";
 import { en } from "../client/locales/en.ts";
 import { es } from "../client/locales/es.ts";
 import { fr } from "../client/locales/fr.ts";
@@ -227,6 +228,21 @@ test("all locales maintain exact key parity, placeholders, and canonical tags", 
         placeholders(enFlat.get(key)),
         `Placeholder mismatch in ${locale}:${key}`,
       );
+    }
+  }
+});
+
+test("Paseo accepts the translations: one it refuses keeps the whole plugin from loading", () => {
+  assert.doesNotThrow(() => defineTranslations({ resources: ALL_LOCALES }));
+});
+
+test("each language uses Paseo's word for a workspace: a session is what Paseo imports", () => {
+  const session = /\bsessions?\b|sesi[oó]n|sess(ão|ões)|会话|セッション|세션|сесси/i;
+  for (const [locale, tree] of Object.entries(ALL_LOCALES)) {
+    for (const [section, entries] of Object.entries(tree)) {
+      for (const [key, text] of Object.entries(entries)) {
+        assert.doesNotMatch(text, session, `${locale} ${section}.${key}`);
+      }
     }
   }
 });

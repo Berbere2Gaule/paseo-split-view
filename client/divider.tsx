@@ -51,10 +51,6 @@ export function clampForSize(
   return clampRatioForSize(ratio, size, minPane, dividerThickness(orientation));
 }
 
-export function clampForWidth(ratio: number, width: number): number {
-  return clampForSize(ratio, width, "horizontal");
-}
-
 /**
  * The separator between the two conversations (vertical in side-by-side mode, horizontal when
  * stacked). Drag it to resize (throttled to animation frames), or double-click / double-tap to
