@@ -17,6 +17,8 @@ export interface SplitViewBridge {
   compare(target: AgentTarget): void;
   /** Shows the conversation on one side of the split. */
   send(target: AgentTarget, placement: Placement): void;
+  /** Opens Split view with the Second opinion / Fork modal ready for `target`. */
+  secondOpinion?(target: AgentTarget): void;
 }
 
 /**

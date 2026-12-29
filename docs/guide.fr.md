@@ -17,11 +17,12 @@ L'essentiel pour prendre en main **Vue scindée** dans Paseo en quelques gestes.
 ## 2. Usages courants
 
 - **Suivre un agent sans risque (Lecture seule)** : appuyez sur l'icône **œil** (`Ctrl+Maj+1` / `Ctrl+Maj+2`) pour masquer le champ de saisie tout en gardant interactives les demandes de permission et les questions.
-- **Demander un 2e avis** : ouvrez le menu **⋯** d'une conversation → **Demander un 2e avis…**. Vue scindée crée un nouvel agent dans le même espace de travail (avec le fournisseur et le modèle de votre choix, en indiquant quelle conversation sera remplacée), prérempli avec la dernière réponse. Appuyez sur `Ctrl+Entrée` / `Cmd+Entrée` pour créer et envoyer.
+- **Demander un 2e avis (ou forker tout l'historique)** : ouvrez le menu **⋯** d'une conversation → **Demander un 2e avis…**. Choisissez entre **Dernière réponse** et **Toute la conversation** (joint l'historique complet au nouvel agent), choisissez le fournisseur et le modèle, puis appuyez sur `Ctrl+Entrée` / `Cmd+Entrée` pour créer et ouvrir dans l'autre panneau.
+- **Changer de fournisseur sans quitter Vue scindée** : ouvrez le menu **⋯** d'une conversation → **Changer de fournisseur…** pour déplacer une conversation en attente vers un autre fournisseur ou modèle (Paseo transmet un résumé au prochain message).
 - **Transférer une réponse ou écrire aux deux** :
   - Depuis **⋯** → **Envoyer la réponse…** pour prévisualiser, appliquer un préfixe rapide (*Critiquer*, *Résumer*, *Continuer*), pré-remplir la saisie de l'autre panneau, envoyer directement (même entre hôtes) ou copier.
   - Depuis **⋯** → **Envoyer un message aux deux…** (`Ctrl+Maj+Y` / `Cmd+Maj+Y`) pour envoyer le même message aux deux conversations en parallèle.
-- **Suivre un sous-agent à côté du parent** : lorsqu'une conversation a un agent parent, des sous-agents ou des processus en arrière-plan, appuyez sur le badge discret dans son en-tête pour ouvrir n'importe quelle conversation liée directement dans l'autre panneau.
+- **Suivre un sous-agent à côté du parent** : lorsqu'une conversation a un agent parent, des sous-agents Paseo, des sous-agents internes du fournisseur ou des processus en arrière-plan, appuyez sur le badge discret dans son en-tête pour ouvrir une conversation liée dans l'autre panneau ou consulter le dernier retour d'un sous-agent du fournisseur.
 - **Garder vos paires habituelles sous la main** : épinglez jusqu'à **3 paires** depuis le menu **⋯** ou une ligne de paire. Rouvrez vos paires épinglées ou récentes depuis l'écran vide, le bouton signet du sélecteur ou **⋯ → Paires enregistrées…**.
 - **Ajouter une conversation dans un espace de travail (ordinateur)** : depuis le bouton d'en-tête d'un espace de travail → **Ajouter une conversation dans cet espace de travail…** pour ouvrir une seconde conversation dans un panneau redimensionnable à côté de vos fichiers et terminaux.
 
@@ -47,7 +48,7 @@ Les raccourcis ci-dessous s'appliquent lorsque **Vue scindée** est ouverte (sau
 
 Lorsque [Sidebar+](https://github.com/Berbere2Gaule/paseo-sidebar-plus) est installé avec Vue scindée :
 
-- **Envoi direct depuis la barre latérale** : clic droit ou appui long sur n'importe quel espace de travail dans Sidebar+ pour l'ouvrir avec un autre ou l'envoyer directement à gauche, à droite, en haut ou en bas.
+- **Envoi direct et 2e avis depuis la barre latérale** : clic droit ou appui long sur n'importe quel espace de travail dans Sidebar+ pour l'ouvrir avec un autre, demander un 2e avis dans Vue scindée, ou l'envoyer directement à gauche, à droite, en haut ou en bas.
 - **Icônes et couleurs d'hôtes partagées** : les en-têtes et le sélecteur de Vue scindée reprennent automatiquement vos icônes et couleurs d'hôtes définies dans Sidebar+.
 - **Repères dans la barre latérale** : lorsque Vue scindée est affichée, Sidebar+ signale discrètement les espaces de travail ouverts dans les deux panneaux.
 

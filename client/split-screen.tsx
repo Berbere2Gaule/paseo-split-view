@@ -13,6 +13,7 @@ import { NewSessionBanner } from "./new-session-banner";
 import type { PickedConversation } from "./picker";
 import { PairsModal } from "./recent-pairs";
 import { SecondOpinionModal, type SecondOpinionRequest } from "./second-opinion-modal";
+import { SwitchProviderModal, type SwitchProviderRequest } from "./switch-provider-modal";
 import {
   ConversationSlot,
   PickerSlot,
@@ -28,9 +29,11 @@ import {
   cancelPickerState,
   clearSplitUiOverlays,
   commitCompare,
+  consumePendingSecondOpinion,
   cycleComposerMode,
   dismissNativeSession,
   dismissUndo,
+  displayedSlotsFor,
   focusSide,
   getSlots,
   getSplitUi,
@@ -62,6 +65,7 @@ import {
   useComposerModes,
   useLayoutLoaded,
   usePendingNativeSession,
+  usePendingSecondOpinion,
   usePinnedPairs,
   useRecentPairs,
   useSplitOrientation,
@@ -113,9 +117,13 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
   const pinnedPairs = usePinnedPairs();
   const undoSnapshot = useUndoSnapshot();
   const pendingNative = usePendingNativeSession();
+  const pendingOpinion = usePendingSecondOpinion();
   const { picking, compareSession, activeSide, maximized } = useSplitUi();
   const [forwardFrom, setForwardFrom] = useState<Side | null>(null);
   const [opinionRequest, setOpinionRequest] = useState<SecondOpinionRequest | null>(null);
+  const [switchProviderRequest, setSwitchProviderRequest] = useState<SwitchProviderRequest | null>(
+    null,
+  );
   const [broadcastOpen, setBroadcastOpen] = useState(false);
   const [pairsModalOpen, setPairsModalOpen] = useState(false);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -270,13 +278,10 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
 
   // Displayed slots: during a non-destructive "Compare with…" session, preview the anchor without
   // mutating the persisted store until the user picks a second conversation.
-  const displayedSlots = useMemo<Slots>(() => {
-    if (!compareSession) return slots;
-    return {
-      left: compareSession.anchorSide === "left" ? compareSession.anchor : slots.left,
-      right: compareSession.anchorSide === "right" ? compareSession.anchor : slots.right,
-    };
-  }, [compareSession, slots]);
+  const displayedSlots = useMemo<Slots>(
+    () => displayedSlotsFor(slots, compareSession),
+    [compareSession, slots],
+  );
 
   // Single batched `useAgents` lookup for both slots, shared by headers, tabs, and workspace comparison.
   const [leftRef, rightRef] = useAgentRefPair(
@@ -344,11 +349,8 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
       const target: AgentTarget = { agentId: picked.agentId, hostId: picked.hostId };
       const activeCompare = getSplitUi().compareSession;
       if (activeCompare && side === activeCompare.pickSide) {
-        if (sameTarget(activeCompare.anchor, target, host.id)) {
-          cancelPickerState();
-          return;
-        }
-        commitCompare(activeCompare, target, host.id);
+        // Already on screen: its row is disabled, so this only guards a late press.
+        if (!commitCompare(activeCompare, target, host.id)) return;
         focusSide(side, false);
         return;
       }
@@ -373,11 +375,42 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
     [assign, host.id],
   );
 
+  // Consume a Second opinion / Fork request triggered from outside Split view (e.g. Sidebar+ bridge).
+  useEffect(() => {
+    if (!pendingOpinion) return;
+    const target = consumePendingSecondOpinion();
+    if (!target) return;
+    const current = getSlots();
+    if (sameTarget(current.left, target, host.id)) {
+      setOpinionRequest({ source: target, toSide: "right", replacing: current.right });
+    } else if (sameTarget(current.right, target, host.id)) {
+      setOpinionRequest({ source: target, toSide: "left", replacing: current.left });
+    } else {
+      setOpinionRequest({
+        source: target,
+        toSide: "right",
+        replacing: current.right,
+        placeSource: true,
+      });
+    }
+  }, [pendingOpinion, host.id]);
+
   const closeSecondOpinion = useCallback(() => setOpinionRequest(null), []);
+  const closeSwitchProvider = useCallback(() => setSwitchProviderRequest(null), []);
   const handleOpinionCreated = useCallback(
     (request: SecondOpinionRequest, created: AgentTarget) => {
       // Read the store, not a render: the pair can be swapped or left while the agent is created.
-      assign(sideFacing(getSlots(), request.source, request.toSide, host.id), created);
+      const current = getSlots();
+      if (
+        request.placeSource &&
+        !sameTarget(current.left, request.source, host.id) &&
+        !sameTarget(current.right, request.source, host.id)
+      ) {
+        openPair({ left: request.source, right: created }, host.id);
+        focusSide("right", false);
+        return;
+      }
+      assign(sideFacing(current, request.source, request.toSide, host.id), created);
     },
     [assign, host.id],
   );
@@ -407,12 +440,7 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
       const destSide = other(fromSide);
       const activeCompare = getSplitUi().compareSession;
       if (activeCompare) {
-        if (sameTarget(activeCompare.anchor, target, host.id)) {
-          cancelPickerState();
-          return;
-        }
-        commitCompare(activeCompare, target, host.id);
-        focusSide(activeCompare.pickSide, false);
+        if (commitCompare(activeCompare, target, host.id)) focusSide(activeCompare.pickSide, false);
         return;
       }
       if (!sameTarget(slotsRef.current[destSide], target, host.id)) {
@@ -464,6 +492,10 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
             replacing: slotsRef.current[toSide],
           });
         }
+      },
+      onSwitchProvider: (side) => {
+        const target = slotsRef.current[side];
+        if (target) setSwitchProviderRequest({ target });
       },
       onBroadcast: openBroadcast,
       onTogglePinPair: handleTogglePinCurrentPair,
@@ -638,6 +670,7 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
           cancellable={isComparePickSide || target !== null}
           marks={marks}
           otherTarget={oppositeTarget}
+          otherLocked={isComparePickSide}
           fallbackHostId={host.id}
           hasSavedPairs={hasSavedPairs}
           hasPinnedPairs={hasPinnedPairs}
@@ -735,6 +768,49 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
         <LayoutPersistence />
         {children}
       </View>
+      <ForwardAnswerModal
+        request={forwardRequest}
+        currentHostId={host.id}
+        compact={compact}
+        theme={theme}
+        t={t}
+        onClose={closeForward}
+      />
+      <SecondOpinionModal
+        request={opinionRequest}
+        currentHostId={host.id}
+        compact={compact}
+        theme={theme}
+        t={t}
+        onClose={closeSecondOpinion}
+        onCreated={handleOpinionCreated}
+      />
+      <SwitchProviderModal
+        request={switchProviderRequest}
+        currentHostId={host.id}
+        compact={compact}
+        theme={theme}
+        t={t}
+        onClose={closeSwitchProvider}
+      />
+      <BroadcastModal
+        request={broadcastRequest}
+        currentHostId={host.id}
+        theme={theme}
+        t={t}
+        onClose={closeBroadcast}
+      />
+      <PairsModal
+        open={pairsModalOpen}
+        onOpenChange={setPairsModalOpen}
+        recentPairs={recentPairs}
+        pinnedPairs={pinnedPairs}
+        fallbackHostId={host.id}
+        compact={compact}
+        theme={theme}
+        onOpenPair={handleOpenPair}
+        onTogglePin={handleTogglePinPair}
+      />
     </View>
   );
 
@@ -744,43 +820,30 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
   if (bothEmpty) {
     const initialSide = picking ?? "left";
     return frame(
-      <>
-        <View style={layoutStyles.centeredPicker}>
-          <PickerSlot
-            side={initialSide}
-            orientation={orientation}
-            subtitle={t("picker.firstSubtitle")}
-            cancellable={false}
-            layoutToggle={compact ? layoutToggle : null}
-            marks={marks}
-            fallbackHostId={host.id}
-            recentPairs={recentPairs}
-            pinnedPairs={pinnedPairs}
-            hasSavedPairs={hasSavedPairs}
-            hasPinnedPairs={hasPinnedPairs}
-            onOpenPair={handleOpenPair}
-            onTogglePinPair={handleTogglePinPair}
-            onOpenPairs={openPairsModal}
-            onOpenNative={handleOpenNative}
-            styles={slotStyles}
-            theme={theme}
-            layout={layout}
-            onCancel={cancelPicking}
-            onPick={pickTarget}
-          />
-        </View>
-        <PairsModal
-          open={pairsModalOpen}
-          onOpenChange={setPairsModalOpen}
+      <View style={layoutStyles.centeredPicker}>
+        <PickerSlot
+          side={initialSide}
+          orientation={orientation}
+          subtitle={t("picker.firstSubtitle")}
+          cancellable={false}
+          layoutToggle={compact ? layoutToggle : null}
+          marks={marks}
+          fallbackHostId={host.id}
           recentPairs={recentPairs}
           pinnedPairs={pinnedPairs}
-          fallbackHostId={host.id}
-          compact={compact}
-          theme={theme}
+          hasSavedPairs={hasSavedPairs}
+          hasPinnedPairs={hasPinnedPairs}
           onOpenPair={handleOpenPair}
-          onTogglePin={handleTogglePinPair}
+          onTogglePinPair={handleTogglePinPair}
+          onOpenPairs={openPairsModal}
+          onOpenNative={handleOpenNative}
+          styles={slotStyles}
+          theme={theme}
+          layout={layout}
+          onCancel={cancelPicking}
+          onPick={pickTarget}
         />
-      </>,
+      </View>,
     );
   }
 
@@ -885,41 +948,6 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
           />
         ) : null}
       </View>
-      <ForwardAnswerModal
-        request={forwardRequest}
-        currentHostId={host.id}
-        compact={compact}
-        theme={theme}
-        t={t}
-        onClose={closeForward}
-      />
-      <SecondOpinionModal
-        request={opinionRequest}
-        currentHostId={host.id}
-        compact={compact}
-        theme={theme}
-        t={t}
-        onClose={closeSecondOpinion}
-        onCreated={handleOpinionCreated}
-      />
-      <BroadcastModal
-        request={broadcastRequest}
-        currentHostId={host.id}
-        theme={theme}
-        t={t}
-        onClose={closeBroadcast}
-      />
-      <PairsModal
-        open={pairsModalOpen}
-        onOpenChange={setPairsModalOpen}
-        recentPairs={recentPairs}
-        pinnedPairs={pinnedPairs}
-        fallbackHostId={host.id}
-        compact={compact}
-        theme={theme}
-        onOpenPair={handleOpenPair}
-        onTogglePin={handleTogglePinPair}
-      />
     </>,
   );
 }

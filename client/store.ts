@@ -2,6 +2,7 @@ import { useSettings } from "@getpaseo/plugin/client";
 import { memo, useEffect, useRef, useSyncExternalStore } from "react";
 import { Dimensions } from "react-native";
 import {
+  compareSessionForSend,
   createSplitStoreCore,
   DEFAULT_PICKER_FILTERS,
   DEFAULT_PICKER_PREFS,
@@ -11,6 +12,7 @@ import {
   pendingNativeAfterSwap,
   samePickerFilters,
   sameSplitUi,
+  sameTarget,
   splitUiAfterSwap,
   splitUiForCompare,
   splitUiForFocus,
@@ -49,6 +51,7 @@ export {
   DEFAULT_PICKER_FILTERS,
   DEFAULT_RATIOS,
   DEFAULT_SPLIT_UI,
+  displayedSlotsFor,
   effectiveComposerProp,
   extractLastAssistantMessage,
   fold,
@@ -148,6 +151,7 @@ const COMPACT_WIDTH_FALLBACK = 768;
 let uiState: SplitUiState = DEFAULT_SPLIT_UI;
 let pickerFilters: PickerFilterState = DEFAULT_PICKER_FILTERS;
 let pendingNative: PendingNativeSession | null = null;
+let pendingSecondOpinion: AgentTarget | null = null;
 let lastKnownCompact: boolean | null = null;
 let currentHostId: string | null = null;
 let activeSidebarReporters = 0;
@@ -168,6 +172,7 @@ const collapsedGroupsListeners = new Set<() => void>();
 const undoListeners = new Set<() => void>();
 const uiListeners = new Set<() => void>();
 const nativeListeners = new Set<() => void>();
+const secondOpinionListeners = new Set<() => void>();
 const loadedListeners = new Set<() => void>();
 
 function notify(set: Set<() => void>) {
@@ -414,6 +419,25 @@ export function focusSide(side: Side, pick = false) {
   setUiState(splitUiForFocus(side, pick));
 }
 
+/** Shows a conversation on one side. It completes a "Compare with…" session waiting for its second one. */
+export function sendAgent(target: AgentTarget, side: Side) {
+  const waiting = uiState.compareSession;
+  if (!waiting) {
+    placeAgent(target, side);
+    focusSide(side, false);
+    return;
+  }
+  const hostId = currentHostId ?? undefined;
+  const isAnchor = sameTarget(waiting.anchor, target, hostId);
+  const session = compareSessionForSend(waiting, side, isAnchor);
+  if (isAnchor) {
+    setUiState({ picking: session.pickSide, compareSession: session, activeSide: session.pickSide, maximized: null });
+    return;
+  }
+  commitCompare(session, target, hostId);
+  focusSide(side, false);
+}
+
 /** Starts a non-destructive "Compare with…" session anchored on `anchor`. */
 export function startCompare(anchor: AgentTarget, fallbackHostId?: string): CompareSession | null {
   const next = splitUiForCompare(core.getSlots(), anchor, fallbackHostId ?? currentHostId ?? undefined);
@@ -493,6 +517,24 @@ export function getPendingNativeSession(): PendingNativeSession | null {
   return pendingNative;
 }
 
+/** Queues a Second opinion / Fork request triggered outside SplitScreen (e.g. Sidebar+ bridge). */
+export function requestSecondOpinion(target: AgentTarget) {
+  pendingSecondOpinion = target;
+  notify(secondOpinionListeners);
+}
+
+export function consumePendingSecondOpinion(): AgentTarget | null {
+  const next = pendingSecondOpinion;
+  if (next === null) return null;
+  pendingSecondOpinion = null;
+  notify(secondOpinionListeners);
+  return next;
+}
+
+export function getPendingSecondOpinion(): AgentTarget | null {
+  return pendingSecondOpinion;
+}
+
 function subscribeTo(set: Set<() => void>) {
   return (listener: () => void) => {
     set.add(listener);
@@ -516,6 +558,7 @@ const subscribeCollapsedGroups = subscribeTo(collapsedGroupsListeners);
 const subscribeUndo = subscribeTo(undoListeners);
 const subscribeUi = subscribeTo(uiListeners);
 const subscribeNative = subscribeTo(nativeListeners);
+const subscribeSecondOpinion = subscribeTo(secondOpinionListeners);
 const subscribeLoaded = subscribeTo(loadedListeners);
 
 /** Subscribes only to left/right slots so dragging the divider never re-renders the sidebar. */
@@ -583,9 +626,27 @@ export function useSplitUi(): SplitUiState {
   return useSyncExternalStore(subscribeUi, getSplitUi, getSplitUi);
 }
 
+/** Subscribes only to the "Compare with…" session, so the sidebar ignores focus changes. */
+export function useCompareSession(): CompareSession | null {
+  return useSyncExternalStore(subscribeUi, getCompareSession, getCompareSession);
+}
+
+function getCompareSession(): CompareSession | null {
+  return uiState.compareSession;
+}
+
 /** Subscribes to the side waiting for a session created in Paseo's native screen. */
 export function usePendingNativeSession(): PendingNativeSession | null {
   return useSyncExternalStore(subscribeNative, getPendingNativeSession, getPendingNativeSession);
+}
+
+/** Subscribes to a pending Second opinion request initiated from another surface or plugin. */
+export function usePendingSecondOpinion(): AgentTarget | null {
+  return useSyncExternalStore(
+    subscribeSecondOpinion,
+    getPendingSecondOpinion,
+    getPendingSecondOpinion,
+  );
 }
 
 interface PersistenceWriter {
@@ -605,6 +666,7 @@ export function resetStore() {
   uiState = DEFAULT_SPLIT_UI;
   pickerFilters = DEFAULT_PICKER_FILTERS;
   pendingNative = null;
+  pendingSecondOpinion = null;
   lastKnownCompact = null;
   currentHostId = null;
   activeSidebarReporters = 0;
@@ -625,6 +687,7 @@ export function resetStore() {
   undoListeners.clear();
   uiListeners.clear();
   nativeListeners.clear();
+  secondOpinionListeners.clear();
   loadedListeners.clear();
 }
 

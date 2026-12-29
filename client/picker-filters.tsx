@@ -1,6 +1,12 @@
 import type { PluginHostProps } from "@getpaseo/plugin/client";
 import { Icon, Modal, ProviderIcon } from "@getpaseo/plugin/client/ui";
 import { memo, useState } from "react";
+import { Pressable, Text, View } from "react-native";
+import {
+  isDarkAppearance,
+  labelPillColors,
+  type WorkspaceLabelColorName,
+} from "../shared/label-colors";
 import {
   countModalFilters,
   DEFAULT_PICKER_FILTERS,
@@ -13,7 +19,7 @@ import {
   type StatusFilter,
 } from "../shared/settings";
 import type { Translate } from "./i18n";
-import { HINT_ICON, LINE_ICON } from "./ui";
+import { HINT_ICON, LINE_ICON, pressable, RADIUS, textSize, TOUCH } from "./ui";
 import {
   modalContentStyle,
   Pill,
@@ -44,6 +50,7 @@ export const PickerFiltersModal = memo(function PickerFiltersModal({
   hasPinnedWorkspaces,
   providers,
   labels,
+  labelColors,
   filters,
   onChangeFilters,
   onClearFilters,
@@ -58,6 +65,7 @@ export const PickerFiltersModal = memo(function PickerFiltersModal({
   hasPinnedWorkspaces: boolean;
   providers: readonly ProviderFilterOption[];
   labels: readonly string[];
+  labelColors?: ReadonlyMap<string, WorkspaceLabelColorName>;
   filters: PickerFilterState;
   onChangeFilters(next: PickerFilterState): void;
   onClearFilters(): void;
@@ -65,6 +73,7 @@ export const PickerFiltersModal = memo(function PickerFiltersModal({
   const [projectsExpanded, setProjectsExpanded] = useState(false);
 
   if (!hasModal || !open) return null;
+  const dark = isDarkAppearance(theme);
 
   const statusOptions: readonly { value: StatusFilter; label: string }[] = [
     { value: "all", label: t("filter.statusAll") },
@@ -241,19 +250,69 @@ export const PickerFiltersModal = memo(function PickerFiltersModal({
               theme={theme}
               onPress={() => onChangeFilters({ ...filters, labels: [] })}
             />
-            {labels.map((label) => (
-              <Pill
-                key={label}
-                role="checkbox"
-                label={label}
-                active={filters.labels.includes(label)}
-                accessibilityLabel={`${t("filter.labels")}: ${label}`}
-                theme={theme}
-                onPress={() =>
-                  onChangeFilters({ ...filters, labels: toggleListValue(filters.labels, label) })
-                }
-              />
-            ))}
+            {labels.map((label) => {
+              const active = filters.labels.includes(label);
+              const color = labelColors?.get(label);
+              if (!color) {
+                return (
+                  <Pill
+                    key={label}
+                    role="checkbox"
+                    label={label}
+                    active={active}
+                    accessibilityLabel={`${t("filter.labels")}: ${label}`}
+                    theme={theme}
+                    onPress={() =>
+                      onChangeFilters({ ...filters, labels: toggleListValue(filters.labels, label) })
+                    }
+                  />
+                );
+              }
+              const palette = labelPillColors(color, dark, active);
+              return (
+                <Pressable
+                  key={label}
+                  accessibilityRole="checkbox"
+                  aria-checked={active}
+                  accessibilityLabel={`${t("filter.labels")}: ${label}`}
+                  hitSlop={3}
+                  onPress={() =>
+                    onChangeFilters({ ...filters, labels: toggleListValue(filters.labels, label) })
+                  }
+                  style={pressable(theme, {
+                    minHeight: TOUCH ? 32 : 28,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 6,
+                    paddingHorizontal: 11,
+                    paddingVertical: 4,
+                    borderRadius: RADIUS.pill,
+                    borderWidth: 1,
+                    borderColor: palette.border,
+                    backgroundColor: palette.background,
+                    maxWidth: "100%",
+                  })}
+                >
+                  <View
+                    style={{
+                      width: 6,
+                      height: 6,
+                      borderRadius: 3,
+                      backgroundColor: palette.foreground,
+                    }}
+                  />
+                  <Text
+                    style={{
+                      color: palette.foreground,
+                      fontSize: textSize(theme),
+                      flexShrink: 1,
+                    }}
+                  >
+                    {label}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </PillField>
         ) : null}
 

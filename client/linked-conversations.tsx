@@ -1,9 +1,9 @@
 import type { PluginAgentSnapshot } from "@getpaseo/plugin";
 import type { AgentRef, PluginScreenProps } from "@getpaseo/plugin/client";
-import { useAgent, useAgents, useWorkspace } from "@getpaseo/plugin/client";
+import { useAgent, useAgents, usePaseo, useWorkspace } from "@getpaseo/plugin/client";
 import { Icon, Modal, ProviderIcon } from "@getpaseo/plugin/client/ui";
-import { memo, useCallback, useMemo, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import { useSplitTranslation, type Translate } from "./i18n";
 import {
   formatConversationLabels,
@@ -16,6 +16,7 @@ import {
   useHostInfo,
 } from "./status";
 import {
+  extractLastAssistantMessage,
   other,
   sameTarget,
   sidePlacement,
@@ -26,6 +27,7 @@ import {
 import {
   CONTROL_HIT_SLOP,
   CONTROL_SIZE,
+  HINT_ICON,
   LINE_ICON,
   LineIcon,
   pressable,
@@ -36,6 +38,9 @@ import {
 } from "./ui";
 
 type Theme = PluginScreenProps["theme"];
+type ProviderSubagent = Awaited<
+  ReturnType<ReturnType<ReturnType<typeof usePaseo>["agents"]["ref"]>["providerSubagents"]["list"]>
+>["subagents"][number];
 
 const hasModal = typeof Modal === "function";
 const hasProviderIcon = typeof ProviderIcon === "function";
@@ -43,10 +48,41 @@ const EMPTY_AGENT_QUERY = { where: () => false };
 
 function childPriority(agent: PluginAgentSnapshot): number {
   if (agent.status === "error" || agent.attentionReason === "error") return 0;
-  if (agent.requiresAttention && agent.attentionReason === "permission") return 1;
+  if (
+    (agent.pendingPermissions?.length ?? 0) > 0 ||
+    (agent.requiresAttention && agent.attentionReason === "permission")
+  ) {
+    return 1;
+  }
   if (agent.requiresAttention) return 2;
   if (agent.status === "running" || agent.status === "initializing") return 3;
   return 4;
+}
+
+function providerSubagentPriority(status: ProviderSubagent["status"]): number {
+  if (status === "failed") return 0;
+  if (status === "running") return 1;
+  if (status === "completed") return 2;
+  return 3;
+}
+
+function compareProviderSubagents(a: ProviderSubagent, b: ProviderSubagent): number {
+  const diff = providerSubagentPriority(a.status) - providerSubagentPriority(b.status);
+  if (diff !== 0) return diff;
+  return b.updatedAt.localeCompare(a.updatedAt);
+}
+
+function providerSubagentTone(status: ProviderSubagent["status"]): "running" | "error" | "idle" {
+  if (status === "running") return "running";
+  if (status === "failed") return "error";
+  return "idle";
+}
+
+function providerSubagentStatusText(status: ProviderSubagent["status"], t: Translate): string {
+  if (status === "running") return t("status.running");
+  if (status === "failed") return t("status.error");
+  if (status === "canceled") return t("linked.canceled");
+  return t("linked.completed");
 }
 
 function compareChildren(a: PluginAgentSnapshot, b: PluginAgentSnapshot): number {
@@ -202,6 +238,221 @@ const LinkedAgentRow = memo(function LinkedAgentRow({
   );
 });
 
+/** Follows provider-internal subagents (Paseo 0.23+) for one active slot conversation. */
+function useProviderSubagents(agentRef: AgentRef): readonly ProviderSubagent[] {
+  const paseo = usePaseo();
+  const [subagents, setSubagents] = useState<readonly ProviderSubagent[]>([]);
+
+  useEffect(() => {
+    let disposed = false;
+    setSubagents([]);
+
+    let handle: ReturnType<ReturnType<typeof usePaseo>["agents"]["ref"]>["providerSubagents"] | null =
+      null;
+    try {
+      handle = paseo.agents.ref(agentRef).providerSubagents;
+    } catch {
+      return;
+    }
+    if (!handle || typeof handle.list !== "function") return;
+
+    const map = new Map<string, ProviderSubagent>();
+    const flush = () => {
+      if (disposed) return;
+      setSubagents([...map.values()].sort(compareProviderSubagents));
+    };
+
+    const reload = async () => {
+      try {
+        const result = await handle.list();
+        if (disposed) return;
+        map.clear();
+        for (const item of result.subagents) map.set(item.id, item);
+        flush();
+      } catch {
+        // Host does not support provider subagents or agent closed: keep empty cleanly.
+      }
+    };
+
+    const subscription =
+      typeof handle.subscribe === "function"
+        ? handle.subscribe((event) => {
+            if (disposed) return;
+            if (event.type === "upsert") {
+              map.set(event.subagent.id, event.subagent);
+              flush();
+            } else if (event.type === "remove") {
+              if (map.delete(event.subagentId)) flush();
+            } else if (event.type === "subscription_restored") {
+              void reload();
+            }
+          })
+        : null;
+
+    const start = async () => {
+      try {
+        if (subscription) await subscription.ready;
+      } catch {
+        return;
+      }
+      if (!disposed) await reload();
+    };
+    void start();
+
+    return () => {
+      disposed = true;
+      try {
+        subscription?.release();
+      } catch {
+        // Best-effort cleanup on unmount or conversation change.
+      }
+    };
+  }, [paseo, agentRef]);
+
+  return subagents;
+}
+
+const ProviderSubagentRow = memo(function ProviderSubagentRow({
+  agentRef,
+  subagent,
+  theme,
+  t,
+}: {
+  agentRef: AgentRef;
+  subagent: ProviderSubagent;
+  theme: Theme;
+  t: Translate;
+}) {
+  const paseo = usePaseo();
+  const [expanded, setExpanded] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [preview, setPreview] = useState<string | null>(null);
+  const [previewLoaded, setPreviewLoaded] = useState(false);
+
+  const toggle = useCallback(() => {
+    setExpanded((prev) => {
+      const next = !prev;
+      if (next && !previewLoaded && !loading) {
+        setLoading(true);
+        void paseo.agents
+          .ref(agentRef)
+          .providerSubagents.timeline(subagent.id, { direction: "tail", limit: 15 })
+          .then((page) => {
+            setPreview(extractLastAssistantMessage(page.rows));
+            setPreviewLoaded(true);
+            setLoading(false);
+          })
+          .catch(() => {
+            setPreview(null);
+            setPreviewLoaded(true);
+            setLoading(false);
+          });
+      }
+      return next;
+    });
+  }, [paseo, agentRef, subagent.id, previewLoaded, loading]);
+
+  const title = subagent.title?.trim() || subagent.description?.trim() || t("common.subagent");
+  const statusLabel = providerSubagentStatusText(subagent.status, t);
+  const detail =
+    subagent.title?.trim() && subagent.description?.trim()
+      ? `${statusLabel} · ${subagent.description.trim()}`
+      : statusLabel;
+
+  return (
+    <View
+      style={{
+        borderRadius: RADIUS.box,
+        borderWidth: 1,
+        borderColor: theme.colors.border,
+        backgroundColor: theme.colors.surface1,
+        overflow: "hidden",
+      }}
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded }}
+        accessibilityLabel={`${title}, ${statusLabel}`}
+        onPress={toggle}
+        style={pressable(theme, {
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 10,
+          paddingHorizontal: 10,
+          paddingVertical: 9,
+        })}
+      >
+        <StatusDot color={toneColor(theme, providerSubagentTone(subagent.status))} />
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            {hasProviderIcon ? (
+              <LineIcon>
+                <ProviderIcon
+                  provider={subagent.provider}
+                  hostId={agentRef.hostId}
+                  size={LINE_ICON}
+                  color={theme.colors.foregroundMuted}
+                />
+              </LineIcon>
+            ) : null}
+            <Text
+              numberOfLines={1}
+              ellipsizeMode="tail"
+              style={{
+                flexShrink: 1,
+                color: theme.colors.foreground,
+                fontSize: titleSize(theme),
+              }}
+            >
+              {title}
+            </Text>
+          </View>
+          <Text
+            numberOfLines={1}
+            style={{
+              color: theme.colors.foregroundMuted,
+              fontSize: textSize(theme),
+            }}
+          >
+            {detail}
+          </Text>
+        </View>
+        <Icon
+          name={expanded ? "ChevronUp" : "ChevronDown"}
+          size={HINT_ICON}
+          color={theme.colors.foregroundMuted}
+        />
+      </Pressable>
+      {expanded ? (
+        <View
+          style={{
+            paddingHorizontal: 10,
+            paddingBottom: 9,
+            paddingTop: 4,
+            borderTopWidth: 1,
+            borderTopColor: theme.colors.border,
+          }}
+        >
+          {loading ? (
+            <ActivityIndicator size="small" color={theme.colors.foregroundMuted} />
+          ) : (
+            <Text
+              selectable
+              numberOfLines={8}
+              style={{
+                color: preview ? theme.colors.foreground : theme.colors.foregroundMuted,
+                fontSize: textSize(theme),
+              }}
+            >
+              {preview ?? t("linked.noPreview")}
+            </Text>
+          )}
+        </View>
+      ) : null}
+    </View>
+  );
+});
+
 /**
  * Compact header micro-badge surfacing live subagents, parent link, and passive background work
  * for the conversation in this slot (hidden completely when count is 0). Tapping opens a lightweight
@@ -277,9 +528,14 @@ export const LinkedConversationsControl = memo(function LinkedConversationsContr
   const mostUrgentChild = useAgent(attentionChildren[0] ?? "", selectAttentionFields);
 
   const parentSnapshot = useAgent(parentAgentRef ?? "", selectSlotAgent);
+  const providerSubagents = useProviderSubagents(agentRef);
   const hasParent = Boolean(parentAgentRef && parentSnapshot);
   const childCount = childRefs.length;
-  const hasAnything = childCount > 0 || hasParent || backgroundWorkCount > 0;
+  const providerSubagentCount = providerSubagents.length;
+  const providerSubagentFailed = providerSubagents.some((item) => item.status === "failed");
+  const providerSubagentRunning = providerSubagents.some((item) => item.status === "running");
+  const hasAnything =
+    childCount > 0 || providerSubagentCount > 0 || hasParent || backgroundWorkCount > 0;
 
   const styles = useMemo(
     () => ({
@@ -334,11 +590,13 @@ export const LinkedConversationsControl = memo(function LinkedConversationsContr
   const dotColor =
     attentionChildren.length > 0
       ? toneColor(theme, toneOf(mostUrgentChild))
-      : activeChildren.length > 0 || backgroundWorkCount > 0
-        ? theme.colors.accent
-        : null;
+      : providerSubagentFailed
+        ? theme.colors.statusDanger
+        : activeChildren.length > 0 || providerSubagentRunning || backgroundWorkCount > 0
+          ? theme.colors.accent
+          : null;
 
-  const linkedCount = childCount + (hasParent ? 1 : 0);
+  const linkedCount = childCount + providerSubagentCount + (hasParent ? 1 : 0);
   const badgeIcon = linkedCount > 0 ? "GitBranch" : "Activity";
   const badgeNumber = linkedCount > 0 ? linkedCount : backgroundWorkCount;
   const actionHint = openOppositeLabel(t, side, orientation, Boolean(otherTarget));
@@ -422,6 +680,23 @@ export const LinkedConversationsControl = memo(function LinkedConversationsContr
                     theme={theme}
                     t={t}
                     onSelect={handleSelectLinked}
+                  />
+                ))}
+              </View>
+            ) : null}
+
+            {providerSubagents.length > 0 ? (
+              <View style={styles.section}>
+                <Text style={styles.sectionTitle}>
+                  {t("linked.providerSubagentsSection")} ({providerSubagents.length})
+                </Text>
+                {providerSubagents.map((subagent) => (
+                  <ProviderSubagentRow
+                    key={subagent.id}
+                    agentRef={agentRef}
+                    subagent={subagent}
+                    theme={theme}
+                    t={t}
                   />
                 ))}
               </View>

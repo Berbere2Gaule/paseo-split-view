@@ -11,10 +11,12 @@ import { LinkedConversationsControl } from "./linked-conversations";
 import { ConversationPicker, type PickedConversation } from "./picker";
 import { canOpenPairsModal, RecentPairsBar } from "./recent-pairs";
 import { canAskSecondOpinion } from "./second-opinion-modal";
+import { canSwitchProvider } from "./switch-provider-modal";
 import {
   formatConversationLabels,
   isHostOffline,
   mostUrgentAlert,
+  openAgentInPaseo,
   pickerForText,
   readOnlyToggleTitle,
   selectAttentionFields,
@@ -80,6 +82,7 @@ export interface SlotActions {
   onToggleMaximize(side: Side): void;
   onForward?(side: Side): void;
   onSecondOpinion?(side: Side): void;
+  onSwitchProvider?(side: Side): void;
   onBroadcast?(): void;
   onTogglePinPair?(): void;
   onOpenPairs?(): void;
@@ -456,10 +459,18 @@ export const ConversationSlot = memo(function ConversationSlot({
       !hostOffline &&
       !missingSettled,
   );
+  const showSwitchProviderAction = Boolean(
+    canSwitchProvider &&
+      summary.agent &&
+      actions.onSwitchProvider &&
+      !hostOffline &&
+      !missingSettled,
+  );
   const showOpenNativeAction = Boolean(navigation && summary.agent && !hostOffline);
   const conversationMenuCount =
     (showForwardAction ? 1 : 0) +
     (showSecondOpinionAction ? 1 : 0) +
+    (showSwitchProviderAction ? 1 : 0) +
     (showOpenNativeAction ? 1 : 0);
   const pairMenuCount =
     (showBroadcastAction ? 1 : 0) +
@@ -608,10 +619,7 @@ export const ConversationSlot = memo(function ConversationSlot({
               title={t("slot.openInPaseo")}
               theme={theme}
               onPress={() =>
-                navigation.openAgent({
-                  agentId: target.agentId,
-                  serverId: summary.effectiveHostId,
-                })
+                openAgentInPaseo(navigation, target.agentId, summary.effectiveHostId, fallbackHostId)
               }
             />
           ) : null}
@@ -657,6 +665,17 @@ export const ConversationSlot = memo(function ConversationSlot({
                   }}
                 />
               ) : null}
+              {showSwitchProviderAction ? (
+                <MenuRow
+                  icon="ArrowLeftRight"
+                  label={t("switchProvider.menuLabel")}
+                  theme={theme}
+                  onPress={() => {
+                    setMenuOpen(false);
+                    actions.onSwitchProvider?.(side);
+                  }}
+                />
+              ) : null}
               {showOpenNativeAction && navigation ? (
                 <MenuRow
                   icon="SquareArrowOutUpRight"
@@ -664,10 +683,12 @@ export const ConversationSlot = memo(function ConversationSlot({
                   theme={theme}
                   onPress={() => {
                     setMenuOpen(false);
-                    navigation.openAgent({
-                      agentId: target.agentId,
-                      serverId: summary.effectiveHostId,
-                    });
+                    openAgentInPaseo(
+                      navigation,
+                      target.agentId,
+                      summary.effectiveHostId,
+                      fallbackHostId,
+                    );
                   }}
                 />
               ) : null}
@@ -774,10 +795,12 @@ export const ConversationSlot = memo(function ConversationSlot({
                 label={t("slot.openInTab")}
                 theme={theme}
                 onPress={() =>
-                  navigation.openAgent({
-                    agentId: target.agentId,
-                    serverId: summary.effectiveHostId,
-                  })
+                  openAgentInPaseo(
+                    navigation,
+                    target.agentId,
+                    summary.effectiveHostId,
+                    fallbackHostId,
+                  )
                 }
               />
             ) : null}
@@ -798,6 +821,7 @@ export const PickerSlot = memo(function PickerSlot({
   layoutToggle,
   marks,
   otherTarget,
+  otherLocked = false,
   fallbackHostId,
   recentPairs,
   pinnedPairs,
@@ -820,6 +844,8 @@ export const PickerSlot = memo(function PickerSlot({
   layoutToggle?: LayoutToggleControl | null;
   marks: Record<string, string>;
   otherTarget?: AgentTarget | null;
+  /** "Compare with…": the conversation facing this picker stays there and cannot be picked. */
+  otherLocked?: boolean;
   fallbackHostId?: string;
   recentPairs?: readonly RecentPair[];
   pinnedPairs?: readonly RecentPair[];
@@ -925,6 +951,7 @@ export const PickerSlot = memo(function PickerSlot({
           theme={theme}
           layout={layout}
           marks={marks}
+          disabledKey={otherLocked && otherTarget && otherHostId ? `${otherHostId}:${otherTarget.agentId}` : null}
           defaultWorkspace={defaultWorkspace}
           fromOtherPane={Boolean(defaultWorkspace)}
           currentHostId={fallbackHostId}

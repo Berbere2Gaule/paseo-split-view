@@ -14,6 +14,7 @@ import {
 import { createFormStyles } from "./form-styles";
 import type { Translate } from "./i18n";
 import { fetchLastReply } from "./last-reply";
+import { Pill } from "./picker-controls";
 import { ProviderModelFields, useProviderChoice } from "./provider-choice";
 import {
   formatConversationLabels,
@@ -30,9 +31,14 @@ import {
   type ResolvedProvider,
   type Side,
 } from "./store";
-import { ActionButton, MessageEditor, textSize } from "./ui";
+import { ActionButton, LINE_ICON, MessageEditor, RADIUS, textSize } from "./ui";
 
 type Theme = PluginHostProps["theme"];
+type ForkResult = Awaited<
+  ReturnType<ReturnType<ReturnType<typeof usePaseo>["agents"]["ref"]>["buildForkContext"]>
+>;
+type ForkAttachment = NonNullable<ForkResult["attachment"]>;
+type OpinionScope = "reply" | "full";
 
 const hasModal = typeof Modal === "function";
 
@@ -44,6 +50,8 @@ export interface SecondOpinionRequest {
   readonly toSide: Side;
   /** Existing conversation currently open on `toSide`, if any. */
   readonly replacing?: AgentTarget | null;
+  /** True when initiated from outside Split view (e.g. Sidebar+) for a conversation not yet in a pane. */
+  readonly placeSource?: boolean;
 }
 
 /** The last model asked for a second opinion, kept apart from the "New conversation" choice. */
@@ -105,9 +113,15 @@ function SecondOpinionModalBody({
   const sourceProvider = sourceAgent?.provider ?? null;
   const sourceModel = sourceAgent?.model ?? null;
 
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [text, setText] = useState("");
+  const [scope, setScope] = useState<OpinionScope>("reply");
+  const [replyLoading, setReplyLoading] = useState(true);
+  const [replyError, setReplyError] = useState<string | null>(null);
+  const [replyText, setReplyText] = useState("");
+  const [fullLoading, setFullLoading] = useState(false);
+  const [fullError, setFullError] = useState<string | null>(null);
+  const [fullAttachment, setFullAttachment] = useState<ForkAttachment | null>(null);
+  const [fullItemCount, setFullItemCount] = useState(0);
+  const [fullText, setFullText] = useState(() => t("secondOpinion.fullPrompt"));
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
@@ -141,30 +155,52 @@ function SecondOpinionModalBody({
         fontSize: textSize(theme),
         marginBottom: compact ? 8 : 14,
       },
+      scopeRow: {
+        flexDirection: "row" as const,
+        flexWrap: "wrap" as const,
+        gap: 6,
+      },
+      attachedRow: {
+        flexDirection: "row" as const,
+        alignItems: "center" as const,
+        gap: 6,
+        paddingHorizontal: 10,
+        paddingVertical: 6,
+        marginBottom: 8,
+        borderRadius: RADIUS.box,
+        borderWidth: 1,
+        borderColor: theme.colors.border,
+        backgroundColor: theme.colors.surface1,
+      },
+      attachedText: {
+        flex: 1,
+        color: theme.colors.foregroundMuted,
+        fontSize: textSize(theme),
+      },
     };
   }, [theme, compact]);
 
   useEffect(() => {
     if (!sourceRef) {
-      setLoading(false);
-      setLoadError(t("forward.unavailable"));
+      setReplyLoading(false);
+      setReplyError(t("forward.unavailable"));
       return;
     }
     let cancelled = false;
-    setLoading(true);
-    setLoadError(null);
+    setReplyLoading(true);
+    setReplyError(null);
 
     const load = async () => {
       try {
         const reply = await fetchLastReply(paseo, sourceRef);
         if (cancelled) return;
-        if (reply) setText(`${t("secondOpinion.prefix")}${reply}`);
-        else setLoadError(t("forward.empty"));
+        if (reply) setReplyText(`${t("secondOpinion.prefix")}${reply}`);
+        else setReplyError(t("forward.empty"));
       } catch (cause) {
         if (cancelled) return;
-        setLoadError(cause instanceof Error ? cause.message : String(cause));
+        setReplyError(cause instanceof Error ? cause.message : String(cause));
       }
-      setLoading(false);
+      setReplyLoading(false);
     };
 
     void load();
@@ -173,9 +209,49 @@ function SecondOpinionModalBody({
     };
   }, [sourceRef, paseo, t]);
 
+  useEffect(() => {
+    if (scope !== "full" || fullAttachment !== null) return;
+    if (!sourceRef) {
+      setFullLoading(false);
+      setFullError(t("forward.unavailable"));
+      return;
+    }
+    let cancelled = false;
+    setFullLoading(true);
+    setFullError(null);
+
+    const loadFork = async () => {
+      try {
+        const fork = await paseo.agents.ref(sourceRef).buildForkContext();
+        if (cancelled) return;
+        if (fork.attachment) {
+          setFullAttachment(fork.attachment);
+          setFullItemCount(fork.itemCount);
+        } else {
+          setFullError(t("secondOpinion.emptyHistory"));
+        }
+      } catch (cause) {
+        if (cancelled) return;
+        setFullError(cause instanceof Error ? cause.message : String(cause));
+      }
+      setFullLoading(false);
+    };
+
+    void loadFork();
+    return () => {
+      cancelled = true;
+    };
+  }, [scope, fullAttachment, sourceRef, paseo, t]);
+
+  const loading = scope === "full" ? fullLoading : replyLoading;
+  const loadError = scope === "full" ? fullError : replyError;
+  const text = scope === "full" ? fullText : replyText;
+  const setText = scope === "full" ? setFullText : setReplyText;
+
   const trimmed = text.trim();
+  const hasPayload = scope === "full" ? fullAttachment !== null : true;
   const canSubmit = Boolean(
-    trimmed && !loading && !loadError && workspace && choice && !creating,
+    trimmed && hasPayload && !loading && !loadError && workspace && choice && !creating,
   );
 
   const handleCreate = useCallback(async () => {
@@ -186,6 +262,7 @@ function SecondOpinionModalBody({
       const created = await paseo.workspaces.ref(workspace.ref).agents.create({
         config: { provider: `${choice.providerId}/${choice.modelId}` },
         prompt: trimmed,
+        ...(scope === "full" && fullAttachment ? { attachments: [fullAttachment] } : {}),
       });
       lastOpinionChoice = choice;
       onClose();
@@ -194,7 +271,19 @@ function SecondOpinionModalBody({
       setCreateError(cause instanceof Error ? cause.message : String(cause));
       setCreating(false);
     }
-  }, [canSubmit, workspace, choice, paseo, trimmed, onClose, onCreated, request, hostId]);
+  }, [
+    canSubmit,
+    workspace,
+    choice,
+    paseo,
+    trimmed,
+    scope,
+    fullAttachment,
+    onClose,
+    onCreated,
+    request,
+    hostId,
+  ]);
 
   const handleKeyPress = useCallback(
     (event: NativeSyntheticEvent<TextInputKeyPressEventData>) => {
@@ -219,25 +308,63 @@ function SecondOpinionModalBody({
       <ProviderModelFields state={providerState} hostId={hostId} theme={theme} t={t} />
 
       <View style={styles.group}>
+        <Text style={styles.fieldLabel}>{t("secondOpinion.scopeLabel")}</Text>
+        <View role="radiogroup" aria-label={t("secondOpinion.scopeLabel")} style={styles.scopeRow}>
+          <Pill
+            role="radio"
+            label={t("secondOpinion.scopeReply")}
+            active={scope === "reply"}
+            theme={theme}
+            onPress={() => {
+              setScope("reply");
+              setCreateError(null);
+            }}
+          />
+          <Pill
+            role="radio"
+            label={t("secondOpinion.scopeFull")}
+            active={scope === "full"}
+            theme={theme}
+            onPress={() => {
+              setScope("full");
+              setCreateError(null);
+            }}
+          />
+        </View>
+      </View>
+
+      <View style={styles.group}>
         <Text style={styles.fieldLabel}>{t("secondOpinion.messageLabel")}</Text>
         {loading ? (
           <View style={styles.statusRow}>
             <ActivityIndicator size="small" color={theme.colors.foregroundMuted} />
-            <Text style={styles.muted}>{t("forward.loading")}</Text>
+            <Text style={styles.muted}>
+              {scope === "full" ? t("secondOpinion.loadingHistory") : t("forward.loading")}
+            </Text>
           </View>
         ) : loadError ? (
           <Text style={styles.muted}>{loadError}</Text>
         ) : (
-          <MessageEditor
-            value={text}
-            onChangeText={setText}
-            onKeyPress={handleKeyPress}
-            placeholder={t("forward.previewPlaceholder")}
-            accessibilityLabel={t("secondOpinion.messageLabel")}
-            minHeight={compact ? 76 : 130}
-            maxHeight={compact ? 120 : 260}
-            theme={theme}
-          />
+          <>
+            {scope === "full" && fullAttachment ? (
+              <View style={styles.attachedRow}>
+                <Icon name="Paperclip" size={LINE_ICON} color={theme.colors.foregroundMuted} />
+                <Text style={styles.attachedText} numberOfLines={1}>
+                  {t("secondOpinion.attachedHistory", { count: fullItemCount })}
+                </Text>
+              </View>
+            ) : null}
+            <MessageEditor
+              value={text}
+              onChangeText={setText}
+              onKeyPress={handleKeyPress}
+              placeholder={t("forward.previewPlaceholder")}
+              accessibilityLabel={t("secondOpinion.messageLabel")}
+              minHeight={compact ? 76 : 130}
+              maxHeight={compact ? 120 : 260}
+              theme={theme}
+            />
+          </>
         )}
       </View>
 

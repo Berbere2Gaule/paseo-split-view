@@ -12,30 +12,34 @@ import { ConversationPanel, openBeside, SIDE_PANEL_ID, sidePanelIdentity, sidePa
 import { SCOPE, SCREEN_ID, SplitScreen } from "./client/split-screen";
 import { mostUrgentAlert, toneColor, toneOf, useAgentRefPair } from "./client/status";
 import {
+  displayedSlotsFor,
   focusSide,
   isCompactViewport,
   isSplitScreenActive,
   LayoutPersistence,
-  placeAgent,
   PLACEMENTS,
   placementOrientation,
   placementSide,
   registerSidebarSplitActive,
+  requestSecondOpinion,
   resetStore,
+  sendAgent,
   setCurrentHostId,
   setOrientation,
   startCompare,
   targetHostId,
+  useCompareSession,
   useSplitOrientation,
   useSplitSlots,
   type AgentTarget,
   type Placement,
+  type Side,
 } from "./client/store";
 import { StatusDot } from "./client/ui";
 
 const isWebRuntime = Platform.OS === "web";
 const selectAlertTone = (agent: PluginAgentSnapshot) =>
-  agent.requiresAttention ? toneOf(agent) : "idle";
+  agent.requiresAttention || (agent.pendingPermissions?.length ?? 0) > 0 ? toneOf(agent) : "idle";
 const selectWorkspaceKey = (agent: PluginAgentSnapshot) => agent.workspace.key;
 
 export default function contribute(client: PluginClientContext) {
@@ -50,17 +54,20 @@ export default function contribute(client: PluginClientContext) {
   const send = (target: AgentTarget, placement: Placement) => {
     const side = placementSide(placement);
     setOrientation(placementOrientation(placement));
-    placeAgent(target, side);
-    focusSide(side, false);
+    sendAgent(target, side);
     openSplit();
   };
   const compare = (target: AgentTarget) => {
     startCompare(target);
     openSplit();
   };
-  const pickFor = (placement: Placement) => {
-    setOrientation(placementOrientation(placement));
-    focusSide(placementSide(placement), true);
+  const secondOpinion = (target: AgentTarget) => {
+    requestSecondOpinion(target);
+    openSplit();
+  };
+  // No placement was chosen here: keep the layout as the user left it.
+  const pickFor = (side: Side) => {
+    focusSide(side, true);
     openSplit();
   };
   cleanups.push(
@@ -112,6 +119,20 @@ export default function contribute(client: PluginClientContext) {
       id: "cc-compare",
       action: "compare",
       keywords: ["split", "compare", "side by side", "scinder", "comparer", "côte à côte"],
+    }),
+    client.addAction({
+      id: "second-opinion",
+      title: messages.message("actions.secondOpinion"),
+      icon: "Scale",
+      context: "agent",
+      run({ agent }) {
+        secondOpinion({ agentId: agent.id, hostId: agent.hostId });
+      },
+    }),
+    client.addCommandCenterItem({
+      id: "cc-second-opinion",
+      action: "second-opinion",
+      keywords: ["second opinion", "fork", "review", "deuxième avis", "avis", "comparer"],
     }),
   );
 
@@ -246,7 +267,7 @@ export default function contribute(client: PluginClientContext) {
 
   const headerButtons = registerHeaderButtons(client, { compare, pickFor });
   cleanups.push(headerButtons.dispose);
-  cleanups.push(publishBridge({ compare, send }));
+  cleanups.push(publishBridge({ compare, send, secondOpinion }));
 
   function SplitItem({ currentScreen, openScreen, theme, host }: PluginSidebarItemProps) {
     const { t } = useSplitTranslation();
@@ -256,7 +277,14 @@ export default function contribute(client: PluginClientContext) {
       headerButtons.sync(workspaces, host.id);
     }, [workspaces, host.id]);
 
-    const { left, right } = useSplitSlots();
+    const slots = useSplitSlots();
+    const compareSession = useCompareSession();
+    const { left, right } = useMemo(
+      () => displayedSlotsFor(slots, compareSession),
+      [slots, compareSession],
+    );
+    // The picker covers this side: the conversation stored there is not on screen.
+    const pickSide = compareSession?.pickSide ?? null;
     const orientation = useSplitOrientation();
     const [leftRef, rightRef] = useAgentRefPair(
       left ? targetHostId(left, host.id) : null,
@@ -294,10 +322,10 @@ export default function contribute(client: PluginClientContext) {
       statePublisherRef.current?.update({
         active,
         orientation,
-        left: left
+        left: left && pickSide !== "left"
           ? { agentId: left.agentId, hostId: targetHostId(left, host.id), workspaceKey: leftWorkspaceKey }
           : null,
-        right: right
+        right: right && pickSide !== "right"
           ? {
               agentId: right.agentId,
               hostId: targetHostId(right, host.id),
@@ -305,7 +333,7 @@ export default function contribute(client: PluginClientContext) {
             }
           : null,
       });
-    }, [active, orientation, left, right, leftWorkspaceKey, rightWorkspaceKey, host.id]);
+    }, [active, orientation, left, right, pickSide, leftWorkspaceKey, rightWorkspaceKey, host.id]);
 
     const open = useCallback(() => openScreen({ screenId: SCREEN_ID }), [openScreen]);
     return (

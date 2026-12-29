@@ -11,12 +11,12 @@ import {
   isCompactViewport,
   subscribeCompactViewport,
   type AgentTarget,
-  type Placement,
+  type Side,
 } from "./store";
 
 export interface HeaderButtonsHandlers {
   compare(target: AgentTarget): void;
-  pickFor(placement: Placement): void;
+  pickFor(side: Side): void;
 }
 
 const isWebRuntime = Platform.OS === "web";

@@ -14,6 +14,7 @@ import { ConversationPicker, type PickedConversation } from "./picker";
 import {
   formatConversationLabels,
   isHostOffline,
+  openAgentInPaseo,
   readOnlyToggleTitle,
   selectSlotAgent,
   selectWorkspaceDisplay,
@@ -292,7 +293,7 @@ export function ConversationPanel({
                 : { text: t("panel.openInWorkspaceShort"), color: theme.colors.foreground }
             }
             theme={theme}
-            onPress={() => navigation.openAgent({ agentId, serverId: effectiveHostId })}
+            onPress={() => openAgentInPaseo(navigation, agentId, effectiveHostId, host.id)}
           />
         ) : null}
       </View>

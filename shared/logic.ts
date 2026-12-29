@@ -462,6 +462,27 @@ export function splitUiForCompare(
   };
 }
 
+/**
+ * "Compare with…" session to use when a conversation is sent to `side` while one is waiting for its
+ * second conversation: the anchor makes room on the other side. Sending the anchor itself only moves it.
+ */
+export function compareSessionForSend(session: CompareSession, side: Side, isAnchor: boolean): CompareSession {
+  const anchorSide = isAnchor ? side : other(side);
+  return { anchor: session.anchor, anchorSide, pickSide: other(anchorSide) };
+}
+
+/**
+ * The conversations on screen. During a "Compare with…" session, the anchor covers its side while the
+ * stored pair stays untouched until the user picks a second conversation.
+ */
+export function displayedSlotsFor(slots: Slots, session: CompareSession | null): Slots {
+  if (!session) return slots;
+  return {
+    left: session.anchorSide === "left" ? session.anchor : slots.left,
+    right: session.anchorSide === "right" ? session.anchor : slots.right,
+  };
+}
+
 /** Transient split UI state for focusing a side (optionally opening its picker). */
 export function splitUiForFocus(side: Side, pick = false): SplitUiState {
   return {
@@ -780,6 +801,7 @@ export interface AgentUrgencyFields {
   readonly status: string;
   readonly requiresAttention: boolean;
   readonly attentionReason: string | null;
+  readonly pendingPermissions?: readonly unknown[];
   readonly lastActivityAt: string;
 }
 
@@ -788,9 +810,9 @@ export interface AgentUrgencyFields {
  * 0 = permission / input needed, 1 = error, 2 = attention needed, 3 = running/initializing, 4 = idle.
  */
 export function agentUrgencyPriority(
-  agent: Pick<AgentUrgencyFields, "status" | "requiresAttention" | "attentionReason">,
+  agent: Pick<AgentUrgencyFields, "status" | "requiresAttention" | "attentionReason" | "pendingPermissions">,
 ): number {
-  if (agent.attentionReason === "permission") return 0;
+  if ((agent.pendingPermissions?.length ?? 0) > 0 || agent.attentionReason === "permission") return 0;
   if (agent.status === "error" || agent.attentionReason === "error") return 1;
   if (agent.requiresAttention) return 2;
   if (agent.status === "running" || agent.status === "initializing") return 3;

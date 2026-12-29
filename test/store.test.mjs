@@ -5,6 +5,12 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { veil } from "../shared/veil.ts";
 import {
+  isDarkAppearance,
+  isWorkspaceLabelColor,
+  labelForeground,
+  labelPillColors,
+} from "../shared/label-colors.ts";
+import {
   agentUrgencyPriority,
   applyForwardPrefix,
   assignAgent,
@@ -14,6 +20,7 @@ import {
   clampRatioForSize,
   clearModalFilters,
   commitCompareSession,
+  compareSessionForSend,
   compareAgentUrgency,
   compareTitleLabels,
   COMPOSER_MODE_VALUES,
@@ -29,6 +36,7 @@ import {
   DEFAULT_RATIO,
   DEFAULT_RATIOS,
   DEFAULT_SPLIT_UI,
+  displayedSlotsFor,
   effectiveComposerProp,
   extractLastAssistantMessage,
   fold,
@@ -571,6 +579,24 @@ test("mergeHydratedLayout merges per-side without dropping untouched saved slot"
   const deduped = mergeHydratedLayout({ ...current, left: b }, saved, dirty, "h1");
   assert.deepEqual(deduped.left, b);
   assert.equal(deduped.right, null);
+});
+
+test("a conversation sent during a comparison faces the anchor, whichever side it is sent to", () => {
+  const [a, b, c, d] = ["a", "b", "c", "d"].map((agentId) => ({ agentId, hostId: "h1" }));
+  const slots = { left: a, right: b };
+  const session = { anchor: c, anchorSide: "left", pickSide: "right" };
+  const pairAfter = (side) => {
+    const core = createSplitStoreCore();
+    core.setSlots(slots, "h1");
+    assert.equal(core.commitCompare(compareSessionForSend(session, side, false), d, "h1"), true);
+    return core.getSlots();
+  };
+  assert.deepEqual(pairAfter("right"), { left: c, right: d });
+  assert.deepEqual(pairAfter("left"), { left: d, right: c });
+  // Sending the anchor itself moves it and keeps asking for the second conversation.
+  assert.deepEqual(compareSessionForSend(session, "right", true), { anchor: c, anchorSide: "right", pickSide: "left" });
+  assert.deepEqual(displayedSlotsFor(slots, session), { left: c, right: b });
+  assert.equal(displayedSlotsFor(slots, null), slots);
 });
 
 test("startCompareSession and commitCompareSession are non-destructive and preserve modes", () => {
@@ -1410,4 +1436,47 @@ test("a veil keeps the theme's own color, whatever way it is written", () => {
   assert.equal(veil("#FFF", 0.1, "x"), "rgba(255, 255, 255, 0.1)");
   assert.equal(veil("rgb(250, 250, 250)", 0.1, "x"), "rgba(250, 250, 250, 0.1)");
   assert.equal(veil("hsl(0 0% 0%)", 0.1, "fallback"), "fallback");
+});
+
+test("workspace label colors follow Paseo 0.23.0 light/dark pill rules", () => {
+  assert.equal(isWorkspaceLabelColor("violet"), true);
+  assert.equal(isWorkspaceLabelColor("none"), false);
+  assert.equal(isWorkspaceLabelColor(null), false);
+
+  assert.equal(isDarkAppearance({ appearance: "dark", colors: { surface0: "#ffffff" } }), true);
+  assert.equal(isDarkAppearance({ appearance: "light", colors: { surface0: "#000000" } }), false);
+  assert.equal(isDarkAppearance({ colors: { surface0: "#141418" } }), true);
+  assert.equal(isDarkAppearance({ colors: { surface0: "#f8f8fa" } }), false);
+
+  assert.equal(labelForeground("blue", false), "#39649e");
+  assert.equal(labelForeground("blue", true), "#7ba1d5");
+  assert.deepEqual(labelPillColors("emerald", false, false), {
+    foreground: "#3e6e5d",
+    background: "#3e6e5d1f",
+    border: "transparent",
+  });
+  assert.deepEqual(labelPillColors("emerald", true, true), {
+    foreground: "#6cae96",
+    background: "#6cae9629",
+    border: "#6cae96",
+  });
+});
+
+test("agentUrgencyPriority ranks pendingPermissions at highest urgency even without attentionReason", () => {
+  const waiting = {
+    id: "a",
+    status: "running",
+    requiresAttention: false,
+    attentionReason: null,
+    pendingPermissions: [{ id: "perm-1" }],
+    lastActivityAt: "2026-12-29T10:00:00Z",
+  };
+  const errored = {
+    id: "b",
+    status: "error",
+    requiresAttention: true,
+    attentionReason: "error",
+    lastActivityAt: "2026-12-29T11:00:00Z",
+  };
+  assert.equal(compareAgentUrgency(waiting, errored) < 0, true);
 });

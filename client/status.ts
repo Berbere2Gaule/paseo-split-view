@@ -26,7 +26,40 @@ type Theme = PluginHostProps["theme"];
 export type Tone = "running" | "reply" | "review" | "error" | "idle";
 export type AlertTone = Exclude<Tone, "running" | "idle">;
 
-type StatusFields = Pick<PluginAgentSnapshot, "status" | "requiresAttention" | "attentionReason">;
+type StatusFields = Pick<
+  PluginAgentSnapshot,
+  "status" | "requiresAttention" | "attentionReason"
+> & {
+  readonly hasPendingPermissions?: boolean;
+  readonly pendingPermissions?: readonly unknown[];
+};
+
+function hasWaitingPermission(agent: StatusFields): boolean {
+  return Boolean(
+    agent.hasPendingPermissions ||
+      (agent.pendingPermissions && agent.pendingPermissions.length > 0) ||
+      (agent.requiresAttention && agent.attentionReason === "permission"),
+  );
+}
+
+/** Opens an agent in Paseo's main UI, focusing the target host when crossing to a remote host. */
+export function openAgentInPaseo(
+  navigation: {
+    readonly supportsFocusHost?: boolean;
+    openAgent(target: { agentId: string; serverId?: string; focusHost?: boolean }): void;
+  } | null | undefined,
+  agentId: string,
+  serverId: string | undefined,
+  currentHostId?: string,
+): void {
+  if (!navigation) return;
+  const crossHost = Boolean(serverId && currentHostId && serverId !== currentHostId);
+  if (crossHost && navigation.supportsFocusHost) {
+    navigation.openAgent({ agentId, serverId, focusHost: true });
+    return;
+  }
+  navigation.openAgent({ agentId, serverId });
+}
 
 const EMPTY_AGENT_QUERY = { where: () => false };
 
@@ -182,6 +215,7 @@ export function selectSlotAgent(agent: PluginAgentSnapshot) {
     status: agent.status,
     requiresAttention: agent.requiresAttention,
     attentionReason: agent.attentionReason,
+    hasPendingPermissions: (agent.pendingPermissions?.length ?? 0) > 0,
     parentAgent: agent.parentAgent,
     parentAgentId: agent.parentAgentId,
     backgroundWorkCount: agent.backgroundWork?.count ?? 0,
@@ -202,6 +236,7 @@ export function selectAgentDisplay(agent: PluginAgentSnapshot) {
     status: agent.status,
     requiresAttention: agent.requiresAttention,
     attentionReason: agent.attentionReason,
+    hasPendingPermissions: (agent.pendingPermissions?.length ?? 0) > 0,
     lastActivityAt: agent.lastActivityAt,
     parentAgent: agent.parentAgent,
     parentAgentId: agent.parentAgentId,
@@ -215,6 +250,7 @@ export function selectAttentionFields(agent: PluginAgentSnapshot) {
     status: agent.status,
     requiresAttention: agent.requiresAttention,
     attentionReason: agent.attentionReason,
+    hasPendingPermissions: (agent.pendingPermissions?.length ?? 0) > 0,
   };
 }
 
@@ -295,7 +331,7 @@ export function readOnlyToggleTitle(t: Translate, mode: ComposerMode): string {
 export function toneOf(agent: StatusFields | null): Tone {
   if (!agent) return "idle";
   if (agent.status === "error" || agent.attentionReason === "error") return "error";
-  if (agent.requiresAttention && agent.attentionReason === "permission") return "reply";
+  if (hasWaitingPermission(agent)) return "reply";
   if (agent.status === "running" || agent.status === "initializing") return "running";
   if (agent.requiresAttention) return "review";
   return "idle";
@@ -320,7 +356,7 @@ export function mostUrgentAlert(tones: readonly Tone[]): AlertTone | null {
 export function statusText(agent: StatusFields | null, t: Translate): string | null {
   if (!agent) return null;
   if (agent.status === "error" || agent.attentionReason === "error") return t("status.error");
-  if (agent.requiresAttention && agent.attentionReason === "permission") return t("status.permission");
+  if (hasWaitingPermission(agent)) return t("status.permission");
   if (agent.status === "initializing") return t("status.initializing");
   if (agent.status === "running") return t("status.running");
   if (agent.requiresAttention && agent.attentionReason === "finished") return t("status.finished");

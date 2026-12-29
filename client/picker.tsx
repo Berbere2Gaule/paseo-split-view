@@ -17,11 +17,13 @@ import {
   View,
 } from "react-native";
 import { useSplitTranslation, type Translate } from "./i18n";
+import { useWorkspaceLabelColors } from "./label-colors";
 import {
   canCreateConversation,
   NewConversationModal,
   type DefaultWorkspaceHint,
 } from "./new-conversation-modal";
+import { isDarkAppearance, labelPillColors, type LabelPillColors } from "../shared/label-colors";
 import { normalizeGroupBy, PickerDisplayModal, sortLabel } from "./picker-display";
 import { PickerFiltersModal, type ProviderFilterOption } from "./picker-filters";
 import {
@@ -304,6 +306,7 @@ function useStyles(theme: Theme, compact: boolean) {
         paddingVertical: compact ? 12 : 9,
         borderRadius: RADIUS.box,
       },
+      rowDisabled: { opacity: 0.5 },
       rowBody: { flex: 1, minWidth: 0, gap: 2 },
       titleLine: { flexDirection: "row" as const, alignItems: "center" as const, gap: 6 },
       title: {
@@ -352,6 +355,7 @@ const ConversationRow = memo(function ConversationRow({
   agentRef,
   first,
   mark,
+  disabled,
   hostLabel,
   hostStyle,
   sharedWorkspaceKeys,
@@ -368,6 +372,7 @@ const ConversationRow = memo(function ConversationRow({
   agentRef: AgentRef;
   first: boolean;
   mark: string | undefined;
+  disabled: boolean;
   hostLabel: string | null;
   hostStyle: SidebarHostStyle | null;
   sharedWorkspaceKeys: ReadonlySet<string>;
@@ -421,7 +426,9 @@ const ConversationRow = memo(function ConversationRow({
       accessibilityLabel={[labels.primary, ...details, showPreview ? labels.agentTitle : null]
         .filter(Boolean)
         .join(", ")}
-      style={pressable(theme, styles.row, first)}
+      accessibilityState={{ disabled }}
+      disabled={disabled}
+      style={pressable(theme, disabled ? [styles.row, styles.rowDisabled] : styles.row, first && !disabled)}
       onPress={press}
     >
       <StatusDot color={toneColor(theme, toneOf(agent))} />
@@ -484,6 +491,7 @@ export const ConversationPicker = memo(function ConversationPicker({
   theme,
   layout,
   marks,
+  disabledKey = null,
   defaultWorkspace,
   fromOtherPane,
   currentHostId,
@@ -495,6 +503,8 @@ export const ConversationPicker = memo(function ConversationPicker({
 }: Pick<PluginHostProps, "theme" | "layout"> & {
   /** A short label for conversations already shown somewhere, keyed by `${hostId}:${agentId}`. */
   marks?: Readonly<Record<string, string>>;
+  /** Conversation that cannot be picked, as `${hostId}:${agentId}`. */
+  disabledKey?: string | null;
   /** Workspace pre-selected in the "New conversation" modal (e.g. the opposite pane's workspace). */
   defaultWorkspace?: DefaultWorkspaceHint | null;
   /** True when `defaultWorkspace` comes from the opposite split pane. */
@@ -514,6 +524,7 @@ export const ConversationPicker = memo(function ConversationPicker({
   const styles = useStyles(theme, layout.compact);
   const { locale, t } = useSplitTranslation();
   const { hosts, labels: hostLabels, styles: hostStyles, multiHost } = useHostInfo();
+  const darkTheme = isDarkAppearance(theme);
   const prefs = usePickerPrefs();
   const filters = usePickerFilters();
   const pinnedProjects = usePinnedProjects();
@@ -524,6 +535,11 @@ export const ConversationPicker = memo(function ConversationPicker({
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [displayOpen, setDisplayOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+  const labelColors = useWorkspaceLabelColors(
+    hosts,
+    currentHostId,
+    filtersOpen || filters.labels.length > 0,
+  );
   const needle = fold(query.trim());
 
   const activeHostFilter =
@@ -808,14 +824,16 @@ export const ConversationPicker = memo(function ConversationPicker({
         const time = Date.parse(agent.lastActivityAt);
         if (Number.isNaN(time) || time < periodCutoff) return false;
       }
+      const hasPermission = (agent.pendingPermissions?.length ?? 0) > 0;
       if (filters.status === "active") {
         const active =
           agent.status === "running" ||
           agent.status === "initializing" ||
-          agent.requiresAttention;
+          agent.requiresAttention ||
+          hasPermission;
         if (!active) return false;
       } else if (filters.status === "attention") {
-        if (!agent.requiresAttention && agent.status !== "error") return false;
+        if (!agent.requiresAttention && !hasPermission && agent.status !== "error") return false;
       }
       if (!needle) return true;
       const hostLabel = hostLabels.get(agent.hostId) ?? agent.hostId;
@@ -1050,6 +1068,7 @@ export const ConversationPicker = memo(function ConversationPicker({
       label: string;
       icon?: SidebarHostStyle | null;
       provider?: { readonly id: string; readonly hostId?: string } | null;
+      labelPalette?: LabelPillColors | null;
       truncate?: boolean;
       onClear(): void;
     }> = [];
@@ -1075,10 +1094,13 @@ export const ConversationPicker = memo(function ConversationPicker({
       });
     }
     for (const label of filters.labels) {
+      const color = labelColors.get(label);
+      const labelPalette = color ? labelPillColors(color, darkTheme, true) : null;
       chips.push({
         key: `label:${label}`,
         label,
-        icon: { icon: "Tag", color: theme.colors.foregroundMuted },
+        icon: labelPalette ? null : { icon: "Tag", color: theme.colors.foregroundMuted },
+        labelPalette,
         truncate: true,
         onClear: () =>
           setPickerFilters((prev) => ({ ...prev, labels: toggleListValue(prev.labels, label) })),
@@ -1120,6 +1142,8 @@ export const ConversationPicker = memo(function ConversationPicker({
     providerOptions,
     projectLabels,
     filters.labels,
+    labelColors,
+    darkTheme,
     filters.status,
     filters.pinnedOnly,
     filters.period,
@@ -1194,6 +1218,7 @@ export const ConversationPicker = memo(function ConversationPicker({
           agentRef={item.agentRef}
           first={item.isFirst && needle.length > 0}
           mark={marks?.[`${item.agentRef.hostId}:${item.agentRef.id}`]}
+          disabled={disabledKey === `${item.agentRef.hostId}:${item.agentRef.id}`}
           hostLabel={hostLabels.get(item.agentRef.hostId) ?? item.agentRef.hostId}
           hostStyle={showHostInRows ? (hostStyles.get(item.agentRef.hostId) ?? null) : null}
           sharedWorkspaceKeys={sharedWorkspaceKeys}
@@ -1213,6 +1238,7 @@ export const ConversationPicker = memo(function ConversationPicker({
       styles,
       needle,
       marks,
+      disabledKey,
       hostLabels,
       hostStyles,
       sharedWorkspaceKeys,
@@ -1401,34 +1427,62 @@ export const ConversationPicker = memo(function ConversationPicker({
           style={styles.chipsWrap}
           contentContainerStyle={styles.chipsRow}
         >
-          {activeChips.map((chip) => (
-            <Pressable
-              key={chip.key}
-              accessibilityRole="button"
-              accessibilityLabel={t("filter.removeFilter", { label: chip.label })}
-              hitSlop={3}
-              style={pressable(theme, styles.activeChip, true)}
-              onPress={chip.onClear}
-            >
-              {chip.provider && hasProviderIcon ? (
-                <ProviderIcon
-                  provider={chip.provider.id}
-                  hostId={chip.provider.hostId}
-                  size={LINE_ICON}
-                  color={theme.colors.foregroundMuted}
-                />
-              ) : chip.icon ? (
-                <Icon name={chip.icon.icon} size={LINE_ICON} color={chip.icon.color} />
-              ) : null}
-              <Text
-                style={chip.truncate ? styles.activeChipTextTruncate : styles.activeChipText}
-                numberOfLines={chip.truncate ? 1 : undefined}
+          {activeChips.map((chip) => {
+            const palette = chip.labelPalette;
+            return (
+              <Pressable
+                key={chip.key}
+                accessibilityRole="button"
+                accessibilityLabel={t("filter.removeFilter", { label: chip.label })}
+                hitSlop={3}
+                style={pressable(
+                  theme,
+                  palette
+                    ? [
+                        styles.activeChip,
+                        { backgroundColor: palette.background, borderColor: palette.border },
+                      ]
+                    : styles.activeChip,
+                  !palette,
+                )}
+                onPress={chip.onClear}
               >
-                {chip.label}
-              </Text>
-              <Icon name="X" size={HINT_ICON} color={theme.colors.foregroundMuted} />
-            </Pressable>
-          ))}
+                {palette ? (
+                  <View
+                    style={{
+                      width: 6,
+                      height: 6,
+                      borderRadius: 3,
+                      backgroundColor: palette.foreground,
+                    }}
+                  />
+                ) : chip.provider && hasProviderIcon ? (
+                  <ProviderIcon
+                    provider={chip.provider.id}
+                    hostId={chip.provider.hostId}
+                    size={LINE_ICON}
+                    color={theme.colors.foregroundMuted}
+                  />
+                ) : chip.icon ? (
+                  <Icon name={chip.icon.icon} size={LINE_ICON} color={chip.icon.color} />
+                ) : null}
+                <Text
+                  style={[
+                    chip.truncate ? styles.activeChipTextTruncate : styles.activeChipText,
+                    palette ? { color: palette.foreground } : null,
+                  ]}
+                  numberOfLines={chip.truncate ? 1 : undefined}
+                >
+                  {chip.label}
+                </Text>
+                <Icon
+                  name="X"
+                  size={HINT_ICON}
+                  color={palette ? palette.foreground : theme.colors.foregroundMuted}
+                />
+              </Pressable>
+            );
+          })}
           {activeChips.length > 1 ? (
             <Pressable
               accessibilityRole="button"
@@ -1472,6 +1526,7 @@ export const ConversationPicker = memo(function ConversationPicker({
         hasPinnedWorkspaces={hasPinnedConversation}
         providers={providerOptions}
         labels={labelOptions}
+        labelColors={labelColors}
         filters={resolvedFilters}
         onChangeFilters={setPickerFilters}
         onClearFilters={clearFilters}

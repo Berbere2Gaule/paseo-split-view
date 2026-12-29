@@ -7,7 +7,7 @@
     "assets/screenshot-en.png"
   ],
   "requirements": {
-    "paseo": ">=0.22.2"
+    "paseo": ">=0.23.0"
   },
   "translations": {
     "fr": {

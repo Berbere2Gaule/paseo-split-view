@@ -17,11 +17,12 @@ A quick reference to get the most out of **Split view** in Paseo.
 ## 2. Common workflows
 
 - **Follow an agent safely (Read-only)**: press the **eye** button (`Ctrl+Shift+1` / `Ctrl+Shift+2`) to hide a conversation's composer while keeping permission prompts and questions interactive.
-- **Ask for a second opinion**: open a conversation's **⋯** menu → **Ask for a second opinion…**. Split view starts a fresh agent in the same workspace (picking provider and model, and telling you which opposite conversation will be replaced) pre-filled with the latest reply. Press `Ctrl+Enter` / `Cmd+Enter` to create and send.
+- **Ask for a second opinion (or fork full history)**: open a conversation's **⋯** menu → **Ask for a second opinion…**. Choose between **Last reply** and **Whole conversation** (attaches the full history to the new agent), pick provider and model, and press `Ctrl+Enter` / `Cmd+Enter` to create and open it in the opposite pane.
+- **Switch provider without leaving Split view**: open a conversation's **⋯** menu → **Switch provider…** to move an idle conversation to another provider or model (Paseo carries a summary on the next message).
 - **Send a reply across panes or broadcast to both**:
   - From **⋯** → **Send last reply…** to preview, add a quick prefix (*Critique*, *Summarize*, *Continue*), insert into the other pane's composer, send directly (even across hosts), or copy.
   - From **⋯** → **Send a message to both…** (`Ctrl+Shift+Y` / `Cmd+Shift+Y`) to send one prompt to both open conversations in parallel.
-- **Inspect subagents side by side**: when a conversation has a parent agent, child subagents, or background tasks, tap the compact badge in its header to open any linked conversation directly in the opposite pane.
+- **Inspect subagents side by side**: when a conversation has a parent agent, Paseo subagents, internal provider subagents, or background tasks, tap the compact badge in its header to open linked Paseo conversations in the opposite pane or preview a provider subagent's latest output.
 - **Keep recurring pairs handy**: pin up to **3 pairs** from the **⋯** menu or any pair row. Reopen pinned or recent pairs from the empty screen, the picker's bookmark button, or **⋯ → Saved pairs…**.
 - **Add a conversation inside a workspace (desktop)**: from any workspace header button → **Add a conversation in this workspace…** to open a second conversation as a resizable Paseo pane beside your files and terminals.
 
@@ -47,7 +48,7 @@ All shortcuts work while **Split view** is open (except *Open* and *Open with an
 
 When [Sidebar+](https://github.com/Berbere2Gaule/paseo-sidebar-plus) is installed alongside Split view:
 
-- **Direct send from the sidebar**: right-click or long-press any workspace in Sidebar+ to open it with another or send it directly to the left, right, top, or bottom pane.
+- **Direct send & second opinion from the sidebar**: right-click or long-press any workspace in Sidebar+ to open it with another, ask for a second opinion in Split view, or send it directly to the left, right, top, or bottom pane.
 - **Shared host icons and colors**: Split view headers and the conversation picker automatically adopt the host icons and colors you configured in Sidebar+.
 - **Open indicators**: while Split view is active, Sidebar+ subtly marks the workspaces currently shown in the two panes.
 
