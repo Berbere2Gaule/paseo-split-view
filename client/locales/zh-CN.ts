@@ -11,6 +11,7 @@ export const zhCN = {
     subagent: "子智能体",
     cancel: "取消",
     close: "关闭",
+    localServers: "本地服务器",
   },
   menu: {
     compareWith: "与另一对话同屏…",
@@ -137,6 +138,8 @@ export const zhCN = {
     maximize: "最大化此对话",
     restore: "同时显示两个对话",
     restoreWithAlert: "同时显示两个对话（另一个对话需要处理）",
+    maximizePane: "最大化此窗格",
+    restorePanes: "同时显示两个窗格",
     clear: "从分屏中移除",
     pinPair: "置顶此组合",
     unpinPair: "取消置顶此组合",
@@ -163,6 +166,13 @@ export const zhCN = {
     switchToStacked: "切换为上下分屏",
     switchToSideBySide: "切换为左右分屏",
     switchToTabs: "切换为标签页视图",
+  },
+  site: {
+    failedTitle: "无法显示此网站",
+    failedDetail: "Easy Browser 遇到问题。另一个窗格仍可正常使用。",
+    retry: "重试",
+    stoppedTitle: "Easy Browser 已停止",
+    stoppedDetail: "Easy Browser 在 {{host}} 上重新运行后，网站会在此处重新显示。",
   },
   linked: {
     buttonLabel: "关联对话与后台任务",

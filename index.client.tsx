@@ -12,7 +12,6 @@ import { ConversationPanel, openBeside, SIDE_PANEL_ID, sidePanelIdentity, sidePa
 import { SCOPE, SCREEN_ID, SplitScreen } from "./client/split-screen";
 import { mostUrgentAlert, toneColor, toneOf, useAgentRefPair } from "./client/status";
 import {
-  displayedSlotsFor,
   focusSide,
   isCompactViewport,
   isSplitScreenActive,
@@ -21,6 +20,7 @@ import {
   placementOrientation,
   placementSide,
   registerSidebarSplitActive,
+  reportSidebarScreen,
   requestSecondOpinion,
   resetStore,
   sendAgent,
@@ -29,8 +29,10 @@ import {
   startCompare,
   targetHostId,
   useCompareSession,
+  useSite,
   useSplitOrientation,
   useSplitSlots,
+  visibleSlotsFor,
   type AgentTarget,
   type Placement,
   type Side,
@@ -279,9 +281,11 @@ export default function contribute(client: PluginClientContext) {
 
     const slots = useSplitSlots();
     const compareSession = useCompareSession();
+    const site = useSite();
+    // A side showing a local site counts as empty, here and for the plugins that read this state.
     const { left, right } = useMemo(
-      () => displayedSlotsFor(slots, compareSession),
-      [slots, compareSession],
+      () => visibleSlotsFor(slots, compareSession, site),
+      [slots, compareSession, site],
     );
     // The picker covers this side: the conversation stored there is not on screen.
     const pickSide = compareSession?.pickSide ?? null;
@@ -308,6 +312,8 @@ export default function contribute(client: PluginClientContext) {
       if (!active) return;
       return registerSidebarSplitActive();
     }, [active]);
+
+    useEffect(() => reportSidebarScreen(host.id, active), [host.id, active]);
 
     useEffect(() => {
       const publisher = createSplitStatePublisher();

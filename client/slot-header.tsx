@@ -1,5 +1,5 @@
 import type { PluginAgentSnapshot } from "@getpaseo/plugin";
-import type { AgentRef, PluginScreenProps } from "@getpaseo/plugin/client";
+import type { AgentRef, PluginScreenProps, WorkspaceRef } from "@getpaseo/plugin/client";
 import { useAgent, useWorkspace } from "@getpaseo/plugin/client";
 import { AgentChat, Icon, Modal, ProviderIcon, Shortcut } from "@getpaseo/plugin/client/ui";
 import { memo, Suspense, useCallback, useEffect, useMemo, useState } from "react";
@@ -28,8 +28,10 @@ import {
   toneOf,
   useAgentByTarget,
   useAgentRefPair,
+  useEasyBrowser,
   useHostInfo,
   useMissingSettled,
+  workspaceLabelOf,
 } from "./status";
 import {
   effectiveComposerProp,
@@ -185,12 +187,14 @@ export type SlotStyles = ReturnType<typeof useSlotStyles>;
  */
 function RestoreButtonWithAlert({
   hiddenOtherTarget,
+  besideSite,
   fallbackHostId,
   theme,
   styles,
   onPress,
 }: {
   hiddenOtherTarget: AgentTarget | null;
+  besideSite: boolean;
   fallbackHostId: string;
   theme: Theme;
   styles: SlotStyles;
@@ -210,7 +214,9 @@ function RestoreButtonWithAlert({
   return (
     <IconButton
       icon="Minimize2"
-      title={alert ? t("slot.restoreWithAlert") : t("slot.restore")}
+      title={t(
+        besideSite ? "slot.restorePanes" : alert ? "slot.restoreWithAlert" : "slot.restore",
+      )}
       theme={theme}
       onPress={onPress}
     >
@@ -355,6 +361,7 @@ export const ConversationSlot = memo(function ConversationSlot({
   pairPinned = false,
   hasSavedPairs = false,
   hasPinnedPairs = false,
+  besideSite = false,
   active = false,
   compact,
   maximized,
@@ -379,6 +386,8 @@ export const ConversationSlot = memo(function ConversationSlot({
   pairPinned?: boolean;
   hasSavedPairs?: boolean;
   hasPinnedPairs?: boolean;
+  /** A local site is on the other side: there is no pair to act on. */
+  besideSite?: boolean;
   active?: boolean;
   compact: boolean;
   maximized: boolean;
@@ -591,6 +600,7 @@ export const ConversationSlot = memo(function ConversationSlot({
             maximized ? (
               <RestoreButtonWithAlert
                 hiddenOtherTarget={otherTarget ?? null}
+                besideSite={besideSite}
                 fallbackHostId={fallbackHostId}
                 theme={theme}
                 styles={styles}
@@ -811,7 +821,7 @@ export const ConversationSlot = memo(function ConversationSlot({
   );
 });
 
-const selectAgentWorkspaceId = (agent: PluginAgentSnapshot) => agent.workspaceId;
+const selectAgentWorkspace = (agent: PluginAgentSnapshot) => agent.workspace;
 
 export const PickerSlot = memo(function PickerSlot({
   side,
@@ -831,6 +841,7 @@ export const PickerSlot = memo(function PickerSlot({
   onTogglePinPair,
   onOpenPairs,
   onOpenNative,
+  onOpenSite,
   styles,
   theme,
   layout,
@@ -855,6 +866,8 @@ export const PickerSlot = memo(function PickerSlot({
   onTogglePinPair?(pair: RecentPair): void;
   onOpenPairs?(): void;
   onOpenNative?(side: Side, knownAgentKeys: ReadonlySet<string>): void;
+  /** Shows the local servers of the workspace on the other side here. */
+  onOpenSite?(side: Side, workspace: WorkspaceRef): void;
   styles: SlotStyles;
   theme: Theme;
   layout: PluginScreenProps["layout"];
@@ -864,11 +877,14 @@ export const PickerSlot = memo(function PickerSlot({
   const { t } = useSplitTranslation();
   const otherHostId =
     otherTarget && fallbackHostId ? targetHostId(otherTarget, fallbackHostId) : (otherTarget?.hostId ?? null);
-  const otherWorkspaceId = useAgentByTarget(
+  const otherWorkspace = useAgentByTarget(
     otherHostId,
     otherTarget?.agentId ?? null,
-    selectAgentWorkspaceId,
+    selectAgentWorkspace,
   );
+  const otherWorkspaceId = otherWorkspace?.id ?? null;
+  const otherPlace = useWorkspace(otherWorkspace ?? "", selectWorkspaceDisplay);
+  const easyBrowser = useEasyBrowser(otherWorkspace?.hostId ?? null);
   const defaultWorkspace = useMemo(
     () =>
       otherHostId && otherWorkspaceId
@@ -883,6 +899,15 @@ export const PickerSlot = memo(function PickerSlot({
   const handleOpenNative = useCallback(
     (knownAgentKeys: ReadonlySet<string>) => onOpenNative?.(side, knownAgentKeys),
     [onOpenNative, side],
+  );
+  const canOpenSite = Boolean(easyBrowser && otherWorkspace && onOpenSite);
+  const placeLabel = workspaceLabelOf(otherPlace) ?? otherPlace?.projectDisplayName ?? null;
+  const localServers = useMemo(
+    () =>
+      canOpenSite && otherWorkspace
+        ? { place: placeLabel, onOpen: () => onOpenSite?.(side, otherWorkspace) }
+        : null,
+    [canOpenSite, otherWorkspace, placeLabel, onOpenSite, side],
   );
   const hasInlinePairsBar = Boolean(
     ((recentPairs && recentPairs.length > 0) || (pinnedPairs && pinnedPairs.length > 0)) &&
@@ -956,6 +981,7 @@ export const PickerSlot = memo(function PickerSlot({
           fromOtherPane={Boolean(defaultWorkspace)}
           currentHostId={fallbackHostId}
           listHeader={inlinePairsHeader}
+          localServers={localServers}
           onOpenPairs={toolbarOnOpenPairs}
           hasPinnedPairs={hasPinnedPairs}
           onOpenNative={onOpenNative ? handleOpenNative : undefined}
@@ -966,13 +992,18 @@ export const PickerSlot = memo(function PickerSlot({
   );
 });
 
-/** On a phone, one conversation at a time, with a tab for each side and a stacked-view toggle. */
+/**
+ * On a phone, one side at a time, with a tab for each and a stacked-view toggle. A site has no
+ * stacked view there: it would leave too little room for either side.
+ */
 export function SideTabs({
   active,
   slots,
   leftRef,
   rightRef,
   preferAgentTitle,
+  siteSide = null,
+  canStack = true,
   fallbackHostId,
   theme,
   styles,
@@ -981,6 +1012,9 @@ export function SideTabs({
 }: {
   active: Side;
   slots: Slots;
+  /** Side showing a local site, if any. */
+  siteSide?: Side | null;
+  canStack?: boolean;
   leftRef?: AgentRef | null;
   rightRef?: AgentRef | null;
   preferAgentTitle?: boolean;
@@ -1012,6 +1046,7 @@ export function SideTabs({
           target={slots[side]}
           agentRef={refs[side]}
           preferAgentTitle={preferAgentTitle}
+          site={siteSide === side}
           fallbackHostId={fallbackHostId}
           active={active === side}
           theme={theme}
@@ -1019,7 +1054,9 @@ export function SideTabs({
           onSelect={onSelect}
         />
       ))}
-      <IconButton icon="Rows2" title={stackTitle} theme={theme} onPress={onToggleStacked} />
+      {canStack ? (
+        <IconButton icon="Rows2" title={stackTitle} theme={theme} onPress={onToggleStacked} />
+      ) : null}
     </View>
   );
 }
@@ -1029,6 +1066,7 @@ function SideTab({
   target,
   agentRef,
   preferAgentTitle,
+  site,
   fallbackHostId,
   active,
   theme,
@@ -1036,6 +1074,7 @@ function SideTab({
   onSelect,
 }: {
   side: Side;
+  site: boolean;
   target: AgentTarget | null;
   agentRef: AgentRef | null;
   preferAgentTitle?: boolean;
@@ -1048,7 +1087,9 @@ function SideTab({
   const { t } = useSplitTranslation();
   const summary = useSummaryFromRef(agentRef, target, fallbackHostId, preferAgentTitle);
   const sideCap = tabLabel(t, side);
-  const label = summary.title ?? t("slot.emptyTab", { side: sideCap });
+  const label = site
+    ? t("common.localServers")
+    : (summary.title ?? t("slot.emptyTab", { side: sideCap }));
   const hostOffline = target !== null && isHostOffline(summary.hostStatus);
 
   return (

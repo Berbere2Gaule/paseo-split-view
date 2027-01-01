@@ -11,6 +11,7 @@ export const ptBR = {
     subagent: "subagente",
     cancel: "Cancelar",
     close: "Fechar",
+    localServers: "Servidores locais",
   },
   menu: {
     compareWith: "Abrir com outra…",
@@ -137,6 +138,8 @@ export const ptBR = {
     maximize: "Maximizar esta conversa",
     restore: "Mostrar ambas as conversas",
     restoreWithAlert: "Mostrar ambas as conversas (a outra conversa precisa de atenção)",
+    maximizePane: "Maximizar este painel",
+    restorePanes: "Mostrar ambos os painéis",
     clear: "Remover da tela dividida",
     pinPair: "Fixar este par",
     unpinPair: "Desafixar este par",
@@ -163,6 +166,13 @@ export const ptBR = {
     switchToStacked: "Empilhar cima e baixo",
     switchToSideBySide: "Mostrar lado a lado",
     switchToTabs: "Mostrar em abas",
+  },
+  site: {
+    failedTitle: "Não foi possível mostrar este site",
+    failedDetail: "O Easy Browser teve um problema. O outro painel continua funcionando.",
+    retry: "Tentar novamente",
+    stoppedTitle: "O Easy Browser parou",
+    stoppedDetail: "O site voltará aqui assim que o Easy Browser estiver funcionando de novo em {{host}}.",
   },
   linked: {
     buttonLabel: "Conversas vinculadas e atividade em segundo plano",

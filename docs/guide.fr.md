@@ -12,6 +12,7 @@ L'essentiel pour prendre en main **Vue scindée** dans Paseo en quelques gestes.
 3. **Ajuster la disposition** :
    - Glissez le séparateur pour redimensionner ; double-cliquez ou appuyez deux fois (`Ctrl+Maj+0` / `Cmd+Maj+0`) pour revenir à **50/50**.
    - Utilisez la pastille centrée sur le séparateur pour **inverser les panneaux** (`Ctrl+Maj+X` / `Cmd+Maj+X`) ou basculer **côte à côte ↔ empilé** (`Ctrl+Maj+L` / `Cmd+Maj+L`).
+   - Le séparateur suit la souris ou le doigt, et cliquer dans un panneau le rend actif.
    - Appuyez sur le titre d'une conversation pour la changer, ou sur **×** pour la retirer. Un bandeau **Annuler** apparaît brièvement en haut en cas de fausse manœuvre.
 
 ## 2. Usages courants
@@ -52,9 +53,22 @@ Lorsque [Sidebar+](https://github.com/Berbere2Gaule/paseo-sidebar-plus) est inst
 - **Icônes et couleurs d'hôtes partagées** : les en-têtes et le sélecteur de Vue scindée reprennent automatiquement vos icônes et couleurs d'hôtes définies dans Sidebar+.
 - **Repères dans la barre latérale** : lorsque Vue scindée est affichée, Sidebar+ signale discrètement les espaces de travail ouverts dans les deux panneaux.
 
-## 5. Mobile, tablette et limites
+## 5. Avec Easy Browser
+
+Avec [Easy Browser](https://github.com/Berbere2Gaule/paseo-easy-browser) **0.3.0 ou plus récent** actif sur le même hôte, vous pouvez garder un site local à côté d'une conversation :
+
+1. Ouvrez une conversation d'un côté.
+2. De l'autre côté, choisissez **Serveurs locaux** en haut du sélecteur, puis votre site.
+
+- **Espace de travail** : la liste est celle de l'espace de travail de la conversation d'en face. Si vous changez ensuite cette conversation, le site reste celui de son espace. Pour passer au nouveau, appuyez sur le titre du site, puis de nouveau sur **Serveurs locaux**.
+- **Fermer** : appuyez sur **×** pour retrouver ce qui était là, ou sur le titre pour choisir une conversation. Un seul site peut être ouvert à la fois, et il n'est jamais gardé dans vos paires.
+- **Téléphone** : le site et la conversation sont dans les deux onglets du haut, pas empilés.
+- **Absent du sélecteur ?** Vérifiez qu'une conversation est ouverte en face et qu'Easy Browser tourne sur son hôte.
+
+## 6. Mobile, tablette et limites
 
 - **Téléphone** : basculez librement entre **deux onglets en haut** et l'affichage **empilé** ; le bouton d'en-tête d'un espace de travail lance directement **Ouvrir avec une autre…** en un geste.
 - **Tablette en portrait** : le premier lancement s'ouvre par défaut en mode empilé pour plus de confort de lecture, et le mode côte à côte réduit la largeur minimale pour garder le redimensionnement fluide.
+- **Toucher dans un navigateur** : si vous utilisez Paseo dans un navigateur sur un écran tactile, toucher un site local ne marque pas son panneau comme actif. Le site répond normalement.
 - **Confidentialité et stockage** : 100 % client (aucun sous-processus serveur, aucune exécution shell, aucun appel réseau externe). Seuls la disposition, les paires enregistrées et les préférences du sélecteur sont mémorisés localement sur l'appareil (`scope: "device"`).
 - **Tâches et terminaux de l'espace** : la liste interne des tâches au-dessus du champ de saisie n'est pas exposée aux plugins par `AgentChat` ; utilisez **⋯ → Ouvrir dans son espace de travail** pour accéder aux contrôles complets.

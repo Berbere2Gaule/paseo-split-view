@@ -1,5 +1,5 @@
 import type { PluginAgentSnapshot } from "@getpaseo/plugin";
-import type { PluginScreenProps } from "@getpaseo/plugin/client";
+import type { PluginScreenProps, WorkspaceRef } from "@getpaseo/plugin/client";
 import { useActionHandler, useActionScope, useAgent } from "@getpaseo/plugin/client";
 import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -12,6 +12,7 @@ import { useSplitTranslation } from "./i18n";
 import { NewSessionBanner } from "./new-session-banner";
 import type { PickedConversation } from "./picker";
 import { PairsModal } from "./recent-pairs";
+import { SitePane, useOnScreen } from "./site-pane";
 import { SecondOpinionModal, type SecondOpinionRequest } from "./second-opinion-modal";
 import { SwitchProviderModal, type SwitchProviderRequest } from "./switch-provider-modal";
 import {
@@ -28,20 +29,23 @@ import {
   beginNativeSession,
   cancelPickerState,
   clearSplitUiOverlays,
+  closeSite,
   commitCompare,
   consumePendingSecondOpinion,
   cycleComposerMode,
   dismissNativeSession,
   dismissUndo,
-  displayedSlotsFor,
   focusSide,
+  getSite,
   getSlots,
   getSplitUi,
   isPairPinned,
+  isSiteCovered,
   LayoutPersistence,
   normalizeTarget,
   openPair,
   openPickerForSide,
+  openSite,
   other,
   registerSplitScreenMount,
   sameTarget,
@@ -68,11 +72,13 @@ import {
   usePendingSecondOpinion,
   usePinnedPairs,
   useRecentPairs,
+  useSite,
   useSplitOrientation,
   useSplitRatios,
   useSplitSlots,
   useSplitUi,
   useUndoSnapshot,
+  visibleSlotsFor,
   type AgentTarget,
   type PendingNativeSession,
   type RecentPair,
@@ -85,6 +91,9 @@ export const SCREEN_ID = "split";
 export const SCOPE = "split";
 
 const hiddenStyle = { display: "none" } as const;
+const shownStyle = { flex: 1, minWidth: 0, minHeight: 0 } as const;
+/** Over the other side and the divider, for the full screen of a site on the web. */
+const frontStyle = { zIndex: 1000 } as const;
 const hasUseToast = typeof useToast === "function";
 const UNDO_TIMEOUT_MS = 8000;
 const selectWorkspaceKey = (agent: PluginAgentSnapshot) => agent.workspace.key;
@@ -110,7 +119,10 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
   const toast = hasUseToast ? useToast() : null;
   const slots = useSplitSlots();
   const ratios = useSplitRatios();
-  const orientation = useSplitOrientation();
+  const site = useSite();
+  const storedOrientation = useSplitOrientation();
+  // On a phone, a site and a conversation take turns in the tabs, never one above the other.
+  const orientation = layout.compact && site ? "horizontal" : storedOrientation;
   const rawRatio = ratios[orientation];
   const composerModes = useComposerModes();
   const recentPairs = useRecentPairs();
@@ -127,6 +139,9 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
   const [broadcastOpen, setBroadcastOpen] = useState(false);
   const [pairsModalOpen, setPairsModalOpen] = useState(false);
   const [size, setSize] = useState({ width: 0, height: 0 });
+  const rootRef = useRef<View | null>(null);
+  const [siteFullScreen, setSiteFullScreen] = useState(false);
+  const onScreen = useOnScreen(rootRef, host.id, site !== null);
   const leftPaneRef = useRef<View | null>(null);
   const rightPaneRef = useRef<View | null>(null);
   // Which stored side the first pane shows. Swapping flips this and reverses the flex direction,
@@ -246,8 +261,10 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
     }
   }, [paramLeft, paramLeftHost, paramRight, paramRightHost, paramFocus, paramPick, host.id]);
 
-  const slotsRef = useRef(slots);
-  slotsRef.current = slots;
+  // What is stored under a site is not on screen: no action may reach it.
+  const reachableSlots = useMemo(() => visibleSlotsFor(slots, null, site), [slots, site]);
+  const slotsRef = useRef(reachableSlots);
+  slotsRef.current = reachableSlots;
 
   // First-ever launch on a portrait tablet/window: start stacked so both conversations have full width.
   const portraitInitRef = useRef(false);
@@ -279,9 +296,13 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
   // Displayed slots: during a non-destructive "Compare with…" session, preview the anchor without
   // mutating the persisted store until the user picks a second conversation.
   const displayedSlots = useMemo<Slots>(
-    () => displayedSlotsFor(slots, compareSession),
-    [compareSession, slots],
+    () => visibleSlotsFor(slots, compareSession, site),
+    [compareSession, slots, site],
   );
+  /** Side where the site shows. Null while a picker or a compare session covers it. */
+  const siteSide = site && !isSiteCovered(site, { picking, compareSession }) ? site.side : null;
+  /** Side the site belongs to, also while its own picker is open over it. */
+  const siteHome = site && !compareSession ? site.side : null;
 
   // Single batched `useAgents` lookup for both slots, shared by headers, tabs, and workspace comparison.
   const [leftRef, rightRef] = useAgentRefPair(
@@ -359,6 +380,24 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
     [assign, host.id],
   );
 
+  const handleOpenSite = useCallback(
+    (side: Side, workspace: WorkspaceRef) => openSite(side, workspace, host.id),
+    [host.id],
+  );
+  const handleCloseSite = useCallback(() => closeSite(host.id), [host.id]);
+  const handlePickOverSite = useCallback(() => {
+    const current = getSite();
+    if (current) openPickerForSide(current.side);
+  }, []);
+  const handleMaximizeSite = useCallback(() => {
+    const current = getSite();
+    if (current) toggleMaximizedState(current.side);
+  }, []);
+  const handleFocusSite = useCallback(() => {
+    const current = getSite();
+    if (current) setActiveSideState(current.side);
+  }, []);
+
   const handleOpenNative = useCallback((side: Side, knownAgentKeys: ReadonlySet<string>) => {
     beginNativeSession(side, getSplitUi().compareSession, knownAgentKeys);
   }, []);
@@ -381,6 +420,8 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
     const target = consumePendingSecondOpinion();
     if (!target) return;
     const current = getSlots();
+    const covering = getSite();
+    if (covering && sameTarget(current[covering.side], target, host.id)) closeSite(host.id);
     if (sameTarget(current.left, target, host.id)) {
       setOpinionRequest({ source: target, toSide: "right", replacing: current.right });
     } else if (sameTarget(current.right, target, host.id)) {
@@ -421,7 +462,7 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
     if (
       ui.picking !== null ||
       ui.compareSession !== null ||
-      (slotsRef.current.left === null && slotsRef.current.right === null)
+      (slotsRef.current.left === null && slotsRef.current.right === null && !getSite())
     ) {
       return;
     }
@@ -431,9 +472,11 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
   }, []);
 
   const handleToggleOrientation = useCallback(() => {
+    // Nothing would change on screen: a phone keeps a site in the tabs.
+    if (compact && getSite()) return;
     setMaximizedState(null);
     toggleOrientation();
-  }, []);
+  }, [compact]);
 
   const handleOpenLinked = useCallback(
     (fromSide: Side, target: AgentTarget) => {
@@ -489,7 +532,8 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
           setOpinionRequest({
             source,
             toSide,
-            replacing: slotsRef.current[toSide],
+            // Also the one under a site, which the user does not see.
+            replacing: getSlots()[toSide],
           });
         }
       },
@@ -570,9 +614,12 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
       setMaximizedState(null);
       return;
     }
-    if (slotsRef.current[ui.activeSide]) setMaximizedState(ui.activeSide);
+    if (slotsRef.current[ui.activeSide] || getSite()?.side === ui.activeSide) {
+      setMaximizedState(ui.activeSide);
+    }
     else if (slotsRef.current.left) setMaximizedState("left");
     else if (slotsRef.current.right) setMaximizedState("right");
+    else setMaximizedState(getSite()?.side ?? null);
   }, [compact]);
 
   const toggleReadOnlyLeft = useCallback(() => {
@@ -614,7 +661,7 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
     );
   }, []);
 
-  const bothEmpty = displayedSlots.left === null && displayedSlots.right === null;
+  const bothEmpty = displayedSlots.left === null && displayedSlots.right === null && !site;
   // Nothing is mounted while both sides are empty: start over in the natural pane order.
   useEffect(() => {
     if (bothEmpty) setFlipped(false);
@@ -641,7 +688,7 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
       : undefined;
 
   const canSwap =
-    (displayedSlots.left !== null || displayedSlots.right !== null) &&
+    (displayedSlots.left !== null || displayedSlots.right !== null || site !== null) &&
     picking === null &&
     compareSession === null;
   const tabs = compact && !isVertical;
@@ -661,13 +708,14 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
     const refForSide = side === "left" ? leftRef : rightRef;
     const isComparePickSide = compareSession?.pickSide === side;
 
+    if (siteSide === side) return null;
     if (picking === side || isComparePickSide) {
       return (
         <PickerSlot
           side={side}
           orientation={orientation}
           subtitle={isComparePickSide ? compareSubtitle : undefined}
-          cancellable={isComparePickSide || target !== null}
+          cancellable={isComparePickSide || target !== null || site?.side === side}
           marks={marks}
           otherTarget={oppositeTarget}
           otherLocked={isComparePickSide}
@@ -676,6 +724,7 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
           hasPinnedPairs={hasPinnedPairs}
           onOpenPairs={openPairsModal}
           onOpenNative={handleOpenNative}
+          onOpenSite={handleOpenSite}
           styles={slotStyles}
           theme={theme}
           layout={layout}
@@ -706,6 +755,7 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
           hasPinnedPairs={hasPinnedPairs}
           onOpenPairs={openPairsModal}
           onOpenNative={handleOpenNative}
+          onOpenSite={handleOpenSite}
           styles={slotStyles}
           theme={theme}
           layout={layout}
@@ -731,6 +781,7 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
         pairPinned={currentPairPinned}
         hasSavedPairs={hasSavedPairs}
         hasPinnedPairs={hasPinnedPairs}
+        besideSite={siteSide === other(side)}
         active={showFocusIndicator && activeSide === side}
         compact={compact}
         maximized={!compact && maximized === side}
@@ -761,7 +812,7 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
   // The banners sit above the measured body, so they push the panes down without skewing the
   // divider or covering search bars / composers. All layouts share this frame to keep LayoutPersistence mounted.
   const frame = (children: ReactNode) => (
-    <View style={layoutStyles.root}>
+    <View ref={rootRef} collapsable={false} style={layoutStyles.root}>
       {newSessionBanner}
       {undoBanner}
       <View style={layoutStyles.body} onLayout={onLayout}>
@@ -837,6 +888,7 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
           onTogglePinPair={handleTogglePinPair}
           onOpenPairs={openPairsModal}
           onOpenNative={handleOpenNative}
+          onOpenSite={handleOpenSite}
           styles={slotStyles}
           theme={theme}
           layout={layout}
@@ -851,12 +903,13 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
   // shape: the other side is hidden, not unmounted, and temporarily hides its composer so Paseo
   // does not clear attention alerts on hidden conversations while preserving drafts in useDraftStore.
   const effectiveMaximized = compact ? null : maximized;
+  const filled = (side: Side) => displayedSlots[side] !== null || siteHome === side;
   const solo: Side | null = tabs
     ? activeSide
-    : effectiveMaximized && displayedSlots[effectiveMaximized]
+    : effectiveMaximized && filled(effectiveMaximized)
       ? effectiveMaximized
       : null;
-  const showFocusIndicator = !compact && solo === null && displayedSlots.left !== null && displayedSlots.right !== null;
+  const showFocusIndicator = !compact && solo === null && filled("left") && filled("right");
   const axisSize = isVertical ? size.height : size.width;
   const ratio = clampForSize(rawRatio, axisSize, orientation);
   // Controls for the split as a whole sit as a unified pill centered on the divider in both orientations.
@@ -879,11 +932,12 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
       !hidden ||
       (displayedSlots[side] !== null && picking !== side && compareSession?.pickSide !== side);
     // Alone, a pane must grow to 1: flex-grow below 1 would only hand it part of the free space.
+    // React Native Web drops the `Capture` variants of these two.
     const webFocusProps =
       Platform.OS === "web"
         ? ({
-            onPointerDownCapture: () => setActiveSideState(side),
-            onFocusCapture: () => setActiveSideState(side),
+            onPointerDown: () => setActiveSideState(side),
+            onFocus: () => setActiveSideState(side),
           } as object)
         : {};
     return (
@@ -891,9 +945,34 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
         ref={side === "left" ? leftPaneRef : rightPaneRef}
         onTouchStart={() => setActiveSideState(side)}
         {...webFocusProps}
-        style={[layoutStyles.pane, { flexGrow: solo === side ? 1 : grow }, hidden ? hiddenStyle : null]}
+        style={[
+          layoutStyles.pane,
+          { flexGrow: solo === side ? 1 : grow },
+          hidden ? hiddenStyle : null,
+          siteFullScreen && siteSide === side ? frontStyle : null,
+        ]}
       >
         {keep ? renderSide(side, hidden, showFocusIndicator) : null}
+        {/* Kept mounted under a picker, so that cancelling finds the page where it was. */}
+        {site?.side === side ? (
+          <View style={siteSide === side ? shownStyle : hiddenStyle}>
+            <SitePane
+              workspace={site.workspace}
+              live={onScreen && siteSide === side && !hidden}
+              active={showFocusIndicator && activeSide === side}
+              compact={compact}
+              maximized={effectiveMaximized === side}
+              styles={slotStyles}
+              theme={theme}
+              layout={layout}
+              onPick={handlePickOverSite}
+              onToggleMaximize={handleMaximizeSite}
+              onClose={handleCloseSite}
+              onFocus={handleFocusSite}
+              onFullScreen={setSiteFullScreen}
+            />
+          </View>
+        ) : null}
       </View>
     );
   };
@@ -907,6 +986,8 @@ export function SplitScreen({ theme, layout, host, params, navigation }: PluginS
           leftRef={leftRef}
           rightRef={rightRef}
           preferAgentTitle={sameWorkspace}
+          siteSide={siteHome}
+          canStack={site === null}
           fallbackHostId={host.id}
           theme={theme}
           styles={slotStyles}

@@ -12,6 +12,7 @@ A quick reference to get the most out of **Split view** in Paseo.
 3. **Adjust the layout**:
    - Drag the separator to resize; double-click or double-tap it (`Ctrl+Shift+0` / `Cmd+Shift+0`) to reset to **50/50**.
    - Use the centered pill on the separator to **swap panes** (`Ctrl+Shift+X` / `Cmd+Shift+X`) or switch **side-by-side ↔ stacked** (`Ctrl+Shift+L` / `Cmd+Shift+L`).
+   - The separator follows your mouse or finger, and clicking in a pane makes it the active one.
    - Tap a conversation's title to switch it, or press **×** to remove it. An inline **Undo** bar appears briefly if you change your mind.
 
 ## 2. Common workflows
@@ -52,9 +53,22 @@ When [Sidebar+](https://github.com/Berbere2Gaule/paseo-sidebar-plus) is installe
 - **Shared host icons and colors**: Split view headers and the conversation picker automatically adopt the host icons and colors you configured in Sidebar+.
 - **Open indicators**: while Split view is active, Sidebar+ subtly marks the workspaces currently shown in the two panes.
 
-## 5. Mobile, tablet & limits
+## 5. With Easy Browser
+
+With [Easy Browser](https://github.com/Berbere2Gaule/paseo-easy-browser) **0.3.0 or newer** running on the same host, you can keep a local site next to a conversation:
+
+1. Open a conversation on one side.
+2. On the other side, choose **Local servers** at the top of the picker, then your site.
+
+- **Workspace**: the list is for the workspace of the conversation beside it. If you then change that conversation, the site stays on its own workspace. To move to the new one, press the site's title and choose **Local servers** again.
+- **Closing**: press **×** to bring back what was there, or press the title to pick a conversation. Only one site can be open at a time, and it is never saved in your pairs.
+- **Phone**: the site and the conversation are in the two top tabs, not stacked.
+- **Not in the picker?** Check that a conversation is open on the other side and that Easy Browser is running on its host.
+
+## 6. Mobile, tablet & limits
 
 - **Phones**: switch freely between **two top tabs** and a **stacked split**; the workspace header button opens **Open with another…** in one tap.
 - **Portrait tablets**: the first launch automatically defaults to stacked mode for wider reading, and side-by-side mode relaxes minimum pane width so dragging stays smooth.
+- **Touch in a browser**: when you use Paseo in a browser on a touch screen, tapping a local site does not mark its pane as the active one. The site itself responds normally.
 - **Privacy & storage**: 100% client-only (no daemon subprocess, no shell execution, no external network calls). Only layout state, saved pairs, and picker preferences are stored locally per device (`scope: "device"`).
 - **Workspace tasks & terminals**: Paseo's built-in task checklist above the composer is not exposed to plugins by `AgentChat`; use **⋯ → Open in its workspace** whenever you need full workspace controls.

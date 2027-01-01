@@ -1480,3 +1480,11 @@ test("agentUrgencyPriority ranks pendingPermissions at highest urgency even with
   };
   assert.equal(compareAgentUrgency(waiting, errored) < 0, true);
 });
+
+test("shared code never imports client-only modules, which Paseo refuses to build", () => {
+  const dir = path.join(rootDir, "shared");
+  for (const file of fs.readdirSync(dir)) {
+    const source = fs.readFileSync(path.join(dir, file), "utf8");
+    assert.doesNotMatch(source, /from "@getpaseo\/plugin\/client/, file);
+  }
+});

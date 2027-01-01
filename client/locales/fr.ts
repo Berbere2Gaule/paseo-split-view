@@ -11,6 +11,7 @@ export const fr = {
     subagent: "sous-agent",
     cancel: "Annuler",
     close: "Fermer",
+    localServers: "Serveurs locaux",
   },
   menu: {
     compareWith: "Ouvrir avec une autre…",
@@ -138,6 +139,8 @@ export const fr = {
     restore: "Afficher les deux conversations",
     restoreWithAlert:
       "Afficher les deux conversations (l'autre conversation requiert votre attention)",
+    maximizePane: "Agrandir ce panneau",
+    restorePanes: "Afficher les deux panneaux",
     clear: "Retirer de la vue scindée",
     pinPair: "Épingler cette paire",
     unpinPair: "Désépingler cette paire",
@@ -164,6 +167,13 @@ export const fr = {
     switchToStacked: "Empiler verticalement",
     switchToSideBySide: "Afficher côte à côte",
     switchToTabs: "Afficher en onglets",
+  },
+  site: {
+    failedTitle: "Impossible d'afficher ce site",
+    failedDetail: "Easy Browser a rencontré un problème. L'autre panneau reste utilisable.",
+    retry: "Réessayer",
+    stoppedTitle: "Easy Browser s'est arrêté",
+    stoppedDetail: "Le site reviendra ici dès qu'Easy Browser fonctionnera à nouveau sur {{host}}.",
   },
   linked: {
     buttonLabel: "Conversations liées et activité en arrière-plan",

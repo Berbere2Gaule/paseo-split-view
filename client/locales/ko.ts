@@ -11,6 +11,7 @@ export const ko = {
     subagent: "하위 에이전트",
     cancel: "취소",
     close: "닫기",
+    localServers: "로컬 서버",
   },
   menu: {
     compareWith: "다른 대화와 함께 열기…",
@@ -137,6 +138,8 @@ export const ko = {
     maximize: "이 대화 최대화",
     restore: "두 대화 모두 보기",
     restoreWithAlert: "두 대화 모두 보기 (다른 대화에 확인이 필요합니다)",
+    maximizePane: "이 창 최대화",
+    restorePanes: "두 창 모두 보기",
     clear: "분할 보기에서 닫기",
     pinPair: "이 조합 고정",
     unpinPair: "이 조합 고정 해제",
@@ -163,6 +166,13 @@ export const ko = {
     switchToStacked: "상하 분할로 전환",
     switchToSideBySide: "좌우 분할로 전환",
     switchToTabs: "탭으로 보기",
+  },
+  site: {
+    failedTitle: "이 사이트를 표시할 수 없습니다",
+    failedDetail: "Easy Browser에 문제가 발생했습니다. 다른 창은 계속 사용할 수 있습니다.",
+    retry: "다시 시도",
+    stoppedTitle: "Easy Browser가 중지되었습니다",
+    stoppedDetail: "{{host}}에서 Easy Browser가 다시 실행되면 사이트가 여기에 다시 표시됩니다.",
   },
   linked: {
     buttonLabel: "연결된 대화 및 백그라운드 작업",

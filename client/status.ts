@@ -7,6 +7,7 @@ import {
   subscribeSidebarHostStyles,
   type SidebarHostStyle,
 } from "./bridge";
+import { getEasyBrowser, subscribeEasyBrowser, type EasyBrowserEntry } from "./browser-bridge";
 import { veil } from "../shared/veil";
 import type { Translate } from "./i18n";
 import {
@@ -173,6 +174,12 @@ export function useSidebarHostStyles(): ReadonlyMap<string, SidebarHostStyle> {
     getSidebarHostStyles,
     getSidebarHostStyles,
   );
+}
+
+/** Easy Browser on this host, or null when it is not running there. */
+export function useEasyBrowser(hostId: string | null): EasyBrowserEntry | null {
+  const read = () => getEasyBrowser(hostId);
+  return useSyncExternalStore(subscribeEasyBrowser, read, read);
 }
 
 export interface HostInfo {

@@ -11,6 +11,7 @@ export const ja = {
     subagent: "サブエージェント",
     cancel: "キャンセル",
     close: "閉じる",
+    localServers: "ローカルサーバー",
   },
   menu: {
     compareWith: "別の会話と並べて開く…",
@@ -137,6 +138,8 @@ export const ja = {
     maximize: "この会話を最大化",
     restore: "両方の会話を表示",
     restoreWithAlert: "両方の会話を表示（もう一方の会話に確認が必要です）",
+    maximizePane: "このペインを最大化",
+    restorePanes: "両方のペインを表示",
     clear: "分割ビューから外す",
     pinPair: "このペアを固定",
     unpinPair: "このペアの固定を解除",
@@ -163,6 +166,13 @@ export const ja = {
     switchToStacked: "上下分割に切り替え",
     switchToSideBySide: "左右分割に切り替え",
     switchToTabs: "タブ表示に切り替え",
+  },
+  site: {
+    failedTitle: "このサイトを表示できません",
+    failedDetail: "Easy Browser で問題が発生しました。もう一方のペインは引き続き使えます。",
+    retry: "再試行",
+    stoppedTitle: "Easy Browser が停止しました",
+    stoppedDetail: "{{host}} で Easy Browser が再び動作すると、ここにサイトが再表示されます。",
   },
   linked: {
     buttonLabel: "関連する会話とバックグラウンド作業",

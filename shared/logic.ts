@@ -1,3 +1,5 @@
+import type { PluginAgentSnapshot } from "@getpaseo/plugin";
+
 export const MIN_RATIO = 0.2;
 export const MAX_RATIO = 0.8;
 export const DEFAULT_RATIO = 0.5;
@@ -481,6 +483,55 @@ export function displayedSlotsFor(slots: Slots, session: CompareSession | null):
     left: session.anchorSide === "left" ? session.anchor : slots.left,
     right: session.anchorSide === "right" ? session.anchor : slots.right,
   };
+}
+
+/** Paseo's own reference to a workspace. Shared code may not import it from the client SDK. */
+type WorkspaceRef = PluginAgentSnapshot["workspace"];
+
+/**
+ * Local servers of a workspace, drawn over one side by Easy Browser. Only a cover: the conversation
+ * stored under it is untouched, and it is never saved, never in a pair, and never an `AgentTarget`.
+ */
+export interface SiteLayer {
+  readonly side: Side;
+  /** Chosen with the site and kept until it is closed, even if the other conversation changes. */
+  readonly workspace: WorkspaceRef;
+}
+
+/** True when something else is drawn over the site for now: a picker, or a "Compare with…" session. */
+export function isSiteCovered(
+  site: SiteLayer,
+  ui: Pick<SplitUiState, "picking" | "compareSession">,
+): boolean {
+  return ui.compareSession !== null || ui.picking === site.side;
+}
+
+/** The conversations the user can see: the one under a site is not. */
+export function visibleSlotsFor(
+  slots: Slots,
+  session: CompareSession | null,
+  site: SiteLayer | null,
+): Slots {
+  const displayed = displayedSlotsFor(slots, session);
+  if (!site || session || displayed[site.side] === null) return displayed;
+  return { ...displayed, [site.side]: null };
+}
+
+/**
+ * The stored pair once a site is chosen from a "Compare with…" session: the anchor is kept on its
+ * side. Null when nothing has to change, so that closing the site gives the same pair back.
+ */
+export function slotsForSite(
+  slots: Slots,
+  session: CompareSession | null,
+  side: Side,
+  fallbackHostId?: string,
+): Slots | null {
+  if (!session || session.pickSide !== side) return null;
+  if (sameTarget(slots[session.anchorSide], session.anchor, fallbackHostId)) return null;
+  return side === "left"
+    ? { left: null, right: session.anchor }
+    : { left: session.anchor, right: null };
 }
 
 /** Transient split UI state for focusing a side (optionally opening its picker). */
@@ -1617,15 +1668,36 @@ export function createSplitStoreCore(onChange?: (changes: SplitStoreChanges) => 
       );
     },
 
-    assignSlot(side: Side, target: AgentTarget | null, fallbackHostId?: string): Slots {
+    /** `besideSite`: a site covers the other side, so what is stored there is not on screen. */
+    assignSlot(
+      side: Side,
+      target: AgentTarget | null,
+      fallbackHostId?: string,
+      besideSite = false,
+    ): Slots {
       const prevSlots = slots;
       const prevComposer = composer;
-      const result = assignAgent(slots, composer, target, side, fallbackHostId);
+      // Normally a replaced conversation moves to the other side when it is free. Under a site it
+      // would vanish there and come back when the site closes.
+      const replaced =
+        besideSite &&
+        target !== null &&
+        slots[other(side)] === null &&
+        !sameTarget(slots[side], target, fallbackHostId);
+      const result = assignAgent(
+        replaced ? { left: null, right: null } : slots,
+        replaced ? DEFAULT_COMPOSER_MODES : composer,
+        target,
+        side,
+        fallbackHostId,
+      );
       if (!sameTarget(result.left, slots.left, fallbackHostId)) dirty.left = true;
       if (!sameTarget(result.right, slots.right, fallbackHostId)) dirty.right = true;
       if (result.composer.left !== composer.left) dirty.leftComposer = true;
       if (result.composer.right !== composer.right) dirty.rightComposer = true;
-      const nextRecent = recordRecentPair(recentPairs, result.left, result.right, fallbackHostId);
+      const nextRecent = besideSite
+        ? recentPairs
+        : recordRecentPair(recentPairs, result.left, result.right, fallbackHostId);
       if (nextRecent !== recentPairs) dirty.recentPairs = true;
       const captured = captureUndoIfNeeded(
         prevSlots,
@@ -1644,6 +1716,17 @@ export function createSplitStoreCore(onChange?: (changes: SplitStoreChanges) => 
         captured !== undefined ? { undo: captured } : {},
       );
       return { left: result.left, right: result.right };
+    },
+
+    /** Both conversations are on screen again: remembers the pair if it changed under a site. */
+    recordShownPair(fallbackHostId?: string) {
+      const { left, right } = slots;
+      const last = recentPairs[0];
+      if (!left || !right || (last && samePairMembers(last, { left, right }, fallbackHostId))) return;
+      const nextRecent = recordRecentPair(recentPairs, left, right, fallbackHostId);
+      if (nextRecent === recentPairs) return;
+      dirty.recentPairs = true;
+      applyState({ ...state, recentPairs: nextRecent });
     },
 
     commitCompare(session: CompareSession, picked: AgentTarget, fallbackHostId?: string): boolean {
@@ -1701,14 +1784,16 @@ export function createSplitStoreCore(onChange?: (changes: SplitStoreChanges) => 
       );
     },
 
-    undoLastChange(fallbackHostId?: string): boolean {
+    undoLastChange(fallbackHostId?: string, besideSite = false): boolean {
       const snap = undoSnapshot;
       if (!snap) return false;
       dirty.left = true;
       dirty.right = true;
       dirty.leftComposer = true;
       dirty.rightComposer = true;
-      const nextRecent = recordRecentPair(recentPairs, snap.left, snap.right, fallbackHostId);
+      const nextRecent = besideSite
+        ? recentPairs
+        : recordRecentPair(recentPairs, snap.left, snap.right, fallbackHostId);
       if (nextRecent !== recentPairs) dirty.recentPairs = true;
       applyState(
         {

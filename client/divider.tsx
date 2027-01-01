@@ -8,7 +8,7 @@ import {
   type SplitOrientation,
 } from "../shared/settings";
 import { useSplitTranslation } from "./i18n";
-import { setRatio } from "./store";
+import { setDividerDragging, setRatio } from "./store";
 import { CONTROL_SIZE, IconButton, PRESS_SIZE, RADIUS, TOUCH } from "./ui";
 
 type Theme = PluginScreenProps["theme"];
@@ -37,10 +37,20 @@ export function DividerLine({ theme }: { theme: Theme }) {
   return <View style={{ width: DIVIDER_WIDTH, backgroundColor: theme.colors.border }} />;
 }
 
+/**
+ * For the web, where the browser has its own idea of a drag. It selects what the mouse passes over,
+ * and takes the next drag for a move of that selection. It takes a finger for a scroll, and holds the
+ * moves back.
+ */
+const dragOnly = { userSelect: "none", touchAction: "none" };
 const colResizeCursor: ViewStyle | null =
-  Platform.OS === "web" ? ({ cursor: "col-resize" } as unknown as ViewStyle) : null;
+  Platform.OS === "web"
+    ? ({ cursor: "col-resize", ...dragOnly } as unknown as ViewStyle)
+    : null;
 const rowResizeCursor: ViewStyle | null =
-  Platform.OS === "web" ? ({ cursor: "row-resize" } as unknown as ViewStyle) : null;
+  Platform.OS === "web"
+    ? ({ cursor: "row-resize", ...dragOnly } as unknown as ViewStyle)
+    : null;
 
 export function clampForSize(
   ratio: number,
@@ -93,6 +103,12 @@ export function Divider({
       pendingRatioRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    if (!dragging) return;
+    setDividerDragging(true);
+    return () => setDividerDragging(false);
+  }, [dragging]);
 
   const styles = useMemo(
     () => ({

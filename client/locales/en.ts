@@ -9,6 +9,7 @@ export const en = {
     subagent: "subagent",
     cancel: "Cancel",
     close: "Close",
+    localServers: "Local servers",
   },
   menu: {
     compareWith: "Open with another…",
@@ -135,6 +136,8 @@ export const en = {
     maximize: "Maximize this conversation",
     restore: "Show both conversations",
     restoreWithAlert: "Show both conversations (other conversation needs attention)",
+    maximizePane: "Maximize this pane",
+    restorePanes: "Show both panes",
     clear: "Remove from split view",
     pinPair: "Pin this pair",
     unpinPair: "Unpin this pair",
@@ -161,6 +164,13 @@ export const en = {
     switchToStacked: "Stack top & bottom",
     switchToSideBySide: "Show side by side",
     switchToTabs: "Show as tabs",
+  },
+  site: {
+    failedTitle: "This site can't be shown",
+    failedDetail: "Easy Browser ran into a problem. The other pane still works.",
+    retry: "Retry",
+    stoppedTitle: "Easy Browser has stopped",
+    stoppedDetail: "The site will come back here as soon as Easy Browser is running again on {{host}}.",
   },
   linked: {
     buttonLabel: "Linked conversations and background activity",

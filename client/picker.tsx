@@ -483,6 +483,49 @@ const ConversationRow = memo(function ConversationRow({
   );
 });
 
+/** The local servers of the workspace shown on the other side, above the conversations. */
+function LocalServersRow({
+  place,
+  theme,
+  styles,
+  t,
+  onPress,
+}: {
+  place: string | null;
+  theme: Theme;
+  styles: Styles;
+  t: Translate;
+  onPress(): void;
+}) {
+  const title = t("common.localServers");
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={[title, place].filter(Boolean).join(", ")}
+      style={pressable(theme, styles.row)}
+      onPress={onPress}
+    >
+      {/* Keeps the room of a conversation's dot, so that icons and titles line up. */}
+      <StatusDot color="transparent" />
+      <View style={styles.rowBody}>
+        <View style={styles.titleLine}>
+          <LineIcon>
+            <Icon name="Globe" size={LINE_ICON} color={theme.colors.foregroundMuted} />
+          </LineIcon>
+          <Text style={styles.title} numberOfLines={1}>
+            {title}
+          </Text>
+        </View>
+        {place ? (
+          <Text style={styles.detail} numberOfLines={1}>
+            {place}
+          </Text>
+        ) : null}
+      </View>
+    </Pressable>
+  );
+}
+
 /**
  * Every conversation across connected hosts and workspaces, with Paseo-style search,
  * device/workspace/status filtering, and persisted grouping/sorting/density controls.
@@ -496,6 +539,7 @@ export const ConversationPicker = memo(function ConversationPicker({
   fromOtherPane,
   currentHostId,
   listHeader,
+  localServers = null,
   onOpenPairs,
   hasPinnedPairs = false,
   onOpenNative,
@@ -513,6 +557,8 @@ export const ConversationPicker = memo(function ConversationPicker({
   currentHostId?: string;
   /** Optional scrollable header rendered above the conversation list when search & filters are idle. */
   listHeader?: ReactElement | null;
+  /** Offers the local servers of this place instead of a conversation. */
+  localServers?: { readonly place: string | null; readonly onOpen: () => void } | null;
   /** Opens the saved/pinned pairs modal. */
   onOpenPairs?(): void;
   /** Highlights the Pairs toolbar button when at least one pair is pinned. */
@@ -1508,9 +1554,21 @@ export const ConversationPicker = memo(function ConversationPicker({
         windowSize={5}
         renderItem={renderItem}
         ListHeaderComponent={
-          needle.length === 0 && activeFilterCount === 0 && activeHostFilter === null
-            ? (listHeader ?? null)
-            : null
+          <>
+            {/* Filters are about conversations: only a search can put this row aside. */}
+            {localServers && fold(t("common.localServers")).includes(needle) ? (
+              <LocalServersRow
+                place={localServers.place}
+                theme={theme}
+                styles={styles}
+                t={t}
+                onPress={localServers.onOpen}
+              />
+            ) : null}
+            {needle.length === 0 && activeFilterCount === 0 && activeHostFilter === null
+              ? (listHeader ?? null)
+              : null}
+          </>
         }
         ListEmptyComponent={listEmpty}
       />

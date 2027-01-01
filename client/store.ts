@@ -1,3 +1,4 @@
+import type { WorkspaceRef } from "@getpaseo/plugin/client";
 import { useSettings } from "@getpaseo/plugin/client";
 import { memo, useEffect, useRef, useSyncExternalStore } from "react";
 import { Dimensions } from "react-native";
@@ -10,9 +11,11 @@ import {
   nextComposerMode,
   pendingNativeAfterAssign,
   pendingNativeAfterSwap,
+  other,
   samePickerFilters,
   sameSplitUi,
   sameTarget,
+  slotsForSite,
   splitUiAfterSwap,
   splitUiForCompare,
   splitUiForFocus,
@@ -26,6 +29,7 @@ import {
   type PickerPrefs,
   type RecentPair,
   type Side,
+  type SiteLayer,
   type Slots,
   type SplitOrientation,
   type SplitRatios,
@@ -59,6 +63,7 @@ export {
   formatSlotSubtitle,
   isNewNativeSession,
   isPairPinned,
+  isSiteCovered,
   matchesPeriodFilter,
   MAX_COLLAPSED_GROUPS,
   MAX_COLLAPSED_PROJECT_PILLS,
@@ -113,6 +118,7 @@ export {
   toggleCollapsedGroup,
   togglePinnedPair,
   togglePinnedProject,
+  visibleSlotsFor,
   withAgent,
   type AgentTarget,
   type AgentUrgencyFields,
@@ -135,6 +141,7 @@ export {
   type ResolvedModel,
   type ResolvedProvider,
   type Side,
+  type SiteLayer,
   type Slots,
   type SplitOrientation,
   type SplitRatios,
@@ -156,6 +163,10 @@ let lastKnownCompact: boolean | null = null;
 let currentHostId: string | null = null;
 let activeSidebarReporters = 0;
 let mountedScreens = 0;
+let site: SiteLayer | null = null;
+let dividerDragging = false;
+/** What each mounted sidebar row says of its own host: whether Split view is the screen shown. */
+const sidebarReports = new Map<symbol, { readonly hostId: string; readonly active: boolean }>();
 
 const stateListeners = new Set<() => void>();
 const slotListeners = new Set<() => void>();
@@ -174,6 +185,9 @@ const uiListeners = new Set<() => void>();
 const nativeListeners = new Set<() => void>();
 const secondOpinionListeners = new Set<() => void>();
 const loadedListeners = new Set<() => void>();
+const siteListeners = new Set<() => void>();
+const draggingListeners = new Set<() => void>();
+const sidebarReportListeners = new Set<() => void>();
 
 function notify(set: Set<() => void>) {
   for (const listener of set) listener();
@@ -239,6 +253,26 @@ export function registerSplitScreenMount(): () => void {
   };
 }
 
+/** Keeps what one sidebar row knows about its host, until the returned cleanup runs. */
+export function reportSidebarScreen(hostId: string, active: boolean): () => void {
+  const token = Symbol(hostId);
+  sidebarReports.set(token, { hostId, active });
+  notify(sidebarReportListeners);
+  return () => {
+    sidebarReports.delete(token);
+    notify(sidebarReportListeners);
+  };
+}
+
+/** Null when no row speaks for this host: it is hidden, or shows another host. */
+function sidebarScreenFor(hostId: string): boolean | null {
+  let known: boolean | null = null;
+  for (const report of sidebarReports.values()) {
+    if (report.hostId === hostId) known = known === true || report.active;
+  }
+  return known;
+}
+
 /** True when Split View is currently mounted and reported as the active screen by the sidebar. */
 export function isSplitScreenActive(): boolean {
   return activeSidebarReporters > 0 && mountedScreens > 0;
@@ -300,6 +334,7 @@ export function getUndoSnapshot(): UndoSnapshot | null {
 }
 
 export function setSlots(slots: Slots, fallbackHostId?: string, composer?: ComposerModes) {
+  setSite(null);
   core.setSlots(slots, fallbackHostId, composer);
 }
 
@@ -309,7 +344,9 @@ export function assignSlot(
   fallbackHostId?: string,
 ): Slots {
   if (target && pendingNative) setPendingNative(pendingNativeAfterAssign(pendingNative, side));
-  return core.assignSlot(side, target, fallbackHostId);
+  // A conversation put where the site is takes its place. One put beside it leaves it alone.
+  if (site?.side === side) setSite(null);
+  return core.assignSlot(side, target, fallbackHostId, site !== null);
 }
 
 export function placeAgent(target: AgentTarget, side: Side, fallbackHostId?: string): Slots {
@@ -322,21 +359,32 @@ export function commitCompare(
   fallbackHostId?: string,
 ): boolean {
   setPendingNative(null);
-  return core.commitCompare(session, picked, fallbackHostId);
+  const committed = core.commitCompare(session, picked, fallbackHostId);
+  if (committed) setSite(null);
+  return committed;
 }
 
 export function openPair(pair: RecentPair, fallbackHostId?: string) {
   setPendingNative(null);
+  setSite(null);
   core.openPair(pair, fallbackHostId);
 }
 
 export function swapSlotsAndModes() {
   if (pendingNative) setPendingNative(pendingNativeAfterSwap(pendingNative));
+  if (site) setSite({ ...site, side: other(site.side) });
   core.swapSlotsAndModes();
 }
 
 export function undoLastChange(fallbackHostId?: string): boolean {
-  return core.undoLastChange(fallbackHostId);
+  const covered = site ? core.getSlots()[site.side] : null;
+  if (!core.undoLastChange(fallbackHostId, site !== null)) return false;
+  // The site must not hide the conversation that was just brought back.
+  if (site && !sameTarget(core.getSlots()[site.side], covered, fallbackHostId)) {
+    setSite(null);
+    core.recordShownPair(fallbackHostId);
+  }
+  return true;
 }
 
 export function dismissUndo() {
@@ -361,6 +409,41 @@ export function toggleCollapseGroup(groupKey: string): boolean {
 
 export function setGroupsCollapsed(groupKeys: readonly string[], collapse: boolean) {
   core.setGroupsCollapsed(groupKeys, collapse);
+}
+
+function setSite(next: SiteLayer | null) {
+  if (next === site) return;
+  site = next;
+  notify(siteListeners);
+}
+
+export function getSite(): SiteLayer | null {
+  return site;
+}
+
+/** Shows the local servers of a workspace over one side. There is one site at a time. */
+export function openSite(side: Side, workspace: WorkspaceRef, fallbackHostId?: string) {
+  if (pendingNative) setPendingNative(pendingNativeAfterAssign(pendingNative, side));
+  const kept = slotsForSite(core.getSlots(), uiState.compareSession, side, fallbackHostId);
+  if (kept) core.setSlots(kept, fallbackHostId);
+  setSite({ side, workspace });
+  focusSide(side, false);
+}
+
+/** Gives the side back as it was under the site. */
+export function closeSite(fallbackHostId?: string) {
+  if (!site) return;
+  const { side } = site;
+  setSite(null);
+  core.recordShownPair(fallbackHostId);
+  focusSide(side, false);
+}
+
+/** While the divider moves, a shield keeps the frame of a site from taking the mouse. */
+export function setDividerDragging(next: boolean) {
+  if (next === dividerDragging) return;
+  dividerDragging = next;
+  notify(draggingListeners);
 }
 
 export function setRatio(ratio: number, orientation: SplitOrientation = core.getOrientation()) {
@@ -560,6 +643,10 @@ const subscribeUi = subscribeTo(uiListeners);
 const subscribeNative = subscribeTo(nativeListeners);
 const subscribeSecondOpinion = subscribeTo(secondOpinionListeners);
 const subscribeLoaded = subscribeTo(loadedListeners);
+const subscribeSite = subscribeTo(siteListeners);
+const subscribeDragging = subscribeTo(draggingListeners);
+const subscribeSidebarReports = subscribeTo(sidebarReportListeners);
+const isDividerDragging = () => dividerDragging;
 
 /** Subscribes only to left/right slots so dragging the divider never re-renders the sidebar. */
 export function useSplitSlots(): Slots {
@@ -614,6 +701,21 @@ export function useCollapsedGroups(): readonly string[] {
 /** Subscribes only to the transient undo snapshot captured after removing or replacing a slot. */
 export function useUndoSnapshot(): UndoSnapshot | null {
   return useSyncExternalStore(subscribeUndo, getUndoSnapshot, getUndoSnapshot);
+}
+
+/** Subscribes only to the local site covering a side, if any. */
+export function useSite(): SiteLayer | null {
+  return useSyncExternalStore(subscribeSite, getSite, getSite);
+}
+
+export function useDividerDragging(): boolean {
+  return useSyncExternalStore(subscribeDragging, isDividerDragging, isDividerDragging);
+}
+
+/** Whether the sidebar says Split view is shown, or null when no row can tell for this host. */
+export function useSidebarScreen(hostId: string): boolean | null {
+  const read = () => sidebarScreenFor(hostId);
+  return useSyncExternalStore(subscribeSidebarReports, read, read);
 }
 
 /** True once the saved layout has been applied (or could not be read). */
@@ -671,6 +773,9 @@ export function resetStore() {
   currentHostId = null;
   activeSidebarReporters = 0;
   mountedScreens = 0;
+  site = null;
+  dividerDragging = false;
+  sidebarReports.clear();
   writers.clear();
   stateListeners.clear();
   slotListeners.clear();
@@ -689,6 +794,9 @@ export function resetStore() {
   nativeListeners.clear();
   secondOpinionListeners.clear();
   loadedListeners.clear();
+  siteListeners.clear();
+  draggingListeners.clear();
+  sidebarReportListeners.clear();
 }
 
 function toSettingsPayload(): LayoutSettings {

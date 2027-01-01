@@ -11,6 +11,7 @@ export const es = {
     subagent: "subagente",
     cancel: "Cancelar",
     close: "Cerrar",
+    localServers: "Servidores locales",
   },
   menu: {
     compareWith: "Abrir con otra…",
@@ -137,6 +138,8 @@ export const es = {
     maximize: "Maximizar esta conversación",
     restore: "Mostrar ambas conversaciones",
     restoreWithAlert: "Mostrar ambas conversaciones (la otra conversación requiere atención)",
+    maximizePane: "Maximizar este panel",
+    restorePanes: "Mostrar ambos paneles",
     clear: "Quitar de la vista dividida",
     pinPair: "Anclar este par",
     unpinPair: "Desanclar este par",
@@ -163,6 +166,13 @@ export const es = {
     switchToStacked: "Apilar arriba y abajo",
     switchToSideBySide: "Mostrar lado a lado",
     switchToTabs: "Mostrar en pestañas",
+  },
+  site: {
+    failedTitle: "No se puede mostrar este sitio",
+    failedDetail: "Easy Browser tuvo un problema. El otro panel sigue funcionando.",
+    retry: "Reintentar",
+    stoppedTitle: "Easy Browser se ha detenido",
+    stoppedDetail: "El sitio volverá aquí en cuanto Easy Browser funcione de nuevo en {{host}}.",
   },
   linked: {
     buttonLabel: "Conversaciones vinculadas y actividad en segundo plano",

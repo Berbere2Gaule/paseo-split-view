@@ -11,6 +11,7 @@ export const ru = {
     subagent: "субагент",
     cancel: "Отмена",
     close: "Закрыть",
+    localServers: "Локальные серверы",
   },
   menu: {
     compareWith: "Открыть с другим диалогом…",
@@ -137,6 +138,8 @@ export const ru = {
     maximize: "Развернуть этот диалог",
     restore: "Показать оба диалога",
     restoreWithAlert: "Показать оба диалога (второй диалог требует внимания)",
+    maximizePane: "Развернуть эту панель",
+    restorePanes: "Показать обе панели",
     clear: "Убрать из разделённого вида",
     pinPair: "Закрепить эту пару",
     unpinPair: "Открепить эту пару",
@@ -163,6 +166,13 @@ export const ru = {
     switchToStacked: "Расположить друг над другом",
     switchToSideBySide: "Расположить рядом",
     switchToTabs: "Показать вкладками",
+  },
+  site: {
+    failedTitle: "Не удалось показать этот сайт",
+    failedDetail: "В Easy Browser произошла ошибка. Другая панель продолжает работать.",
+    retry: "Повторить",
+    stoppedTitle: "Easy Browser остановлен",
+    stoppedDetail: "Сайт вернётся сюда, как только Easy Browser снова заработает на хосте {{host}}.",
   },
   linked: {
     buttonLabel: "Связанные диалоги и фоновые задачи",
