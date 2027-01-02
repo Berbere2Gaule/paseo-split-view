@@ -1,6 +1,6 @@
 {
   "name": "paseo-split-view",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Lightweight, client-only split view for two Paseo conversations across workspaces and hosts — desktop, tablet, and mobile.",
   "author": "Berbere2Gaule",
   "license": "MIT",
