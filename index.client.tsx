@@ -122,6 +122,16 @@ export default function contribute(client: PluginClientContext) {
       action: "compare",
       keywords: ["split", "compare", "side by side", "scinder", "comparer", "côte à côte"],
     }),
+    // The same, from the message field.
+    client.addSlashCommand({
+      name: "split",
+      description: messages.message("actions.compareWith"),
+      argumentHint: "",
+      context: "agent",
+      onSubmit({ agent }) {
+        compare({ agentId: agent.id, hostId: agent.hostId });
+      },
+    }),
     client.addAction({
       id: "second-opinion",
       title: messages.message("actions.secondOpinion"),
